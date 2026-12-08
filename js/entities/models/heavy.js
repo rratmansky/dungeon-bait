@@ -206,9 +206,9 @@ const LEG_ANATOMY = fields(
 /* The brute's trunk, crotch to neck, in one profile (y is absolute here). The
    width comes from the part's scale, the muscle from the sculpt fields below. */
 const TORSO_PROFILE = [
-  [0.0008, 0.84], [0.165, 0.86], [0.245, 0.92], [0.300, 1.00],
-  [0.330, 1.10], [0.352, 1.22], [0.362, 1.34], [0.360, 1.46],
-  [0.352, 1.58], [0.344, 1.68], [0.338, 1.78], [0.330, 1.86],
+  [0.0008, 0.84], [0.150, 0.85], [0.228, 0.91], [0.288, 0.99],
+  [0.322, 1.10], [0.344, 1.22], [0.352, 1.34], [0.352, 1.46],
+  [0.348, 1.58], [0.344, 1.68], [0.342, 1.78], [0.330, 1.86],
   [0.300, 1.94], [0.250, 2.00], [0.205, 2.06], [0.178, 2.11],
   [0.0008, 2.14],
 ];
@@ -269,7 +269,7 @@ function buildBrute(c) {
      the silhouette, then the anatomy pushed into it with `sculpt` — pecs,
      lats, abs, traps and the shelf are bumps in the skin, not parts bolted on. */
   rig.part('root', sculpt(lathe(resample(TORSO_PROFILE, 0.022), 34), TORSO_ANATOMY), flesh,
-    { scale: [1.24, 1.0, 0.90] });
+    { scale: [1.20, 1.0, 0.90] });
 
   /* ---- work harness: two straps crossing, a steel belly plate --------- */
   rig.part('root', tube([[0.47, 2.04, 0.10], [0.38, 1.86, 0.30], [0.17, 1.60, 0.375], [-0.02, 1.36, 0.365],
@@ -303,7 +303,7 @@ function buildBrute(c) {
   // it sits ON the deltoid, so it is placed from the arm's own shoulder, not
   // from a number that was true when the shoulders were narrower
   {
-    const px = 0.455, py = 1.885, pz = -0.01;
+    const px = 0.478, py = 1.885, pz = -0.01;
     rig.part('root', dome(0.268, { w: 18, h: 9, from: 0, to: 2.10 }), steel,
       { pos: [px, py, pz], rot: [0, 0, -0.20], scale: [1.06, 0.82, 0.86] });
     // rivets stand on the plate's own face, near its rim, in its tilted frame
@@ -362,9 +362,10 @@ function buildBrute(c) {
   const arms = [];
   for (const sgn of [1, -1]) {
     const name = sgn > 0 ? 'armR' : 'armL';
-    rig.node(name, 'root', { pos: [sgn * 0.44, 1.92, 0.01] });
+    rig.node(name, 'root', { pos: [sgn * 0.478, 1.92, 0.01] });
     const g = rig.nodes.get(name);
-    g.rotation.z = sgn * 0.15;
+    g.rotation.z = sgn * 0.27;
+    g.rotation.x = -0.10;   // the arms hang a touch forward, off the gut
     /* One surface from the deltoid to the wrist. The arm is rigid — only the
        shoulder rotates — so building it as a single lathe costs nothing and
        removes every step where a bicep, an elbow ball and a forearm used to
