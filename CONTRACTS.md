@@ -228,6 +228,12 @@ geometry — `part()` has already flattened it, and there is nothing left to wel
   at yaw ±π/2. Test input mapping at 0, ±π/2 and π, always.
 - **Camera shake** must be applied AFTER `player.update()`; `syncCamera()` overwrites
   the camera every frame.
+- **Widening a trunk swallows the arms.** Sculpting a torso as one lathe usually
+  makes it wider than the blob stack it replaced, and a shoulder node placed
+  against the old radius ends up *inside* the new silhouette — the mob then reads
+  as a torso with hands. Put the shoulder outside the trunk's radius at that
+  height (goblin: 0.302 against a 0.26 trunk) and give it a 0.2-0.3 rad hang.
+  Check the side-on silhouette, not just the front.
 - **The collision grid may be a copy** of `model.grid` (interior furniture blocks
   cells), so anything that mutates cells at runtime must mutate both.
 - `State.phase` must return to `'playing'` from every overlay that suspends play.
