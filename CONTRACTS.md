@@ -205,11 +205,31 @@ creatureMat('hide', { ..., subsurface: { strength: 0.6, color: 0xff6a3c, thickne
 //  `strength: 0` is plain skin. Keep it subtle on large masses or the form washes out.
 ```
 
-`js/entities/models/heavy.js` is the sculpted reference: `sculpt(geo, field)`,
-`bump`/`muscle`/`fields` falloff helpers and `resample(profile, step)` replace
-stacked primitives with one continuous surface whose anatomy is displaced along
-its own normals before `rig.part()` (which un-indexes). Sculpt on indexed
-geometry — `part()` has already flattened it, and there is nothing left to weld.
+The sculpted-lathe pattern is now how every mob is built, so it is the default,
+not an option:
+
+```js
+rig.part(node, sculpt(lathe(resample(PROFILE, 0.02), 24), ANATOMY), mat, {});
+//   one profile from joint to joint, resampled so the verges have something to
+//   push, then displaced along its own normals. ANATOMY is fields(muscle(...),
+//   bump(...)) — negative amps are the hollows that make a sternum, an elbow
+//   crease, a navel, a mould seam. Sculpt on INDEXED geometry: rig.part()
+//   un-indexes its copy and there is nothing left to weld.
+```
+
+Two refinements worth copying from the models that made them:
+
+- `boneLimb` in `guard.js` authors the profile in **bone space** (y 0 at the
+  proximal joint, −1 at the distal) and stretches it to the joint distance, so
+  one profile survives a limb bending or changing length without the muscle
+  sliding down it.
+- Cloth (robes, sleeves) is *not* muscle: it wants a chain of narrow alternating
+  ridge/hollow folds dying out at their own heights, plus a couple of broad
+  drape pulls, and the belt squeezing the folds flat underneath it. See
+  `arcane.js`; `heavy.js`'s executioner is the short version.
+
+`js/entities/models/heavy.js` (the brute) is still the smallest complete
+reference for the anatomy side of this.
 
 ## Rules
 

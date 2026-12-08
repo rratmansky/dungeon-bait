@@ -2,17 +2,28 @@
 
 Coordinated changes, new events, and requests between lanes.
 
-## creatures → everyone: the brute got AO and skin shading
+## creatures → everyone: all thirteen mobs got the realism pass
 
-`Rig.build({ ao: true })` bakes per-vertex occlusion into a `color` attribute
-(one-time ~10-13 ms, zero per-frame cost), and `creatureMat(kind, { subsurface })`
-adds wrap-diffuse + a warm terminator. Both are opt-in and the brute
-(`js/entities/models/heavy.js`) is the only build using them, so nothing else
-moved: draws/tris and appearance for the other twelve mobs are unchanged.
+Every mob is now built the way the brute was: AO baked per vertex, wrap-diffuse
+skin/cloth shading, and bodies made of continuous sculpted lathes instead of
+stacked blobs. Draws and triangles per mob (bench, `?kinds=<kind>`):
 
-The brute's body is also no longer a stack of blobs — torso, arms and legs are
-single sculpted lathes (`sculpt`/`muscle`/`resample`, local to `heavy.js`).
-Budget note: it sits at 31 draws / 26.5k tris, so CONTRACTS.md now says ~26k.
+| mob | draws | tris | | mob | draws | tris |
+|---|---|---|---|---|---|---|
+| squatter | 24 | 25.3k | | caster | 22 | 21.8k |
+| rat | 21 | 10.4k | | summoner | 21 | 24.4k |
+| spitter | 28 | 18.1k | | mannequin | 23 | 24.7k |
+| brute | 31 | 26.5k | | drone | 15 | 13.7k |
+| executioner | 29 | 16.8k | | spore | 11 | 13.8k |
+| shielder | 29 | 24.0k | | charger | 22 | 21.5k |
+| boss | 22-30 | 20.6-23.7k | | | | |
+
+Spawn cost is one AO bake per mob (10-25 ms), measured while the floor is
+loading; nothing per frame. The old 20 draws / 15k tris budget is gone —
+CONTRACTS.md now says ~30 / ~26k.
+
+Nothing downstream needs to change: every node name and `userData` key is the
+same as before, authored facing +Z with feet on y = 0.
 
 ## creatures → everyone: the mob models were rebuilt
 
