@@ -1,5 +1,29 @@
 # DUNGEON BAIT
 
+> ### ⚠️ This is an AI experiment, not a product.
+>
+> This repo is somebody **messing around with AI for fun** and seeing what a coding
+> model can actually produce. It was built in a single sitting: one fairly loose
+> prompt, then ~6 hours of the agent running unattended, directing several DeepSeek
+> sub-agents and QA passes at its own discretion. There was no design document at the
+> start, no producer, no playtesting by a human until after it was finished.
+>
+> - **Not commercial.** Nothing here is for sale, licensed for commercial use, or
+>   intended to be. It is a toy that demonstrates what happened when a model was
+>   pointed at "make a game" and left alone.
+> - **Not supported.** No roadmap, no issue triage, no guarantees it runs on your
+>   machine. It worked on the one machine it was built on.
+> - **Not a serious game.** It is a proof-of-capability, and a surprisingly complete
+>   one, but it is a curiosity first and a game second.
+> - **An homage, unaffiliated.** Dungeon Crawler Carl *inspired*; every name,
+>   character and faction in here is original. No connection to the author,
+>   publisher, or rights holders of anything it nods at.
+>
+> MIT licensed, so if the experiment is useful to you, take it. Just don't read this
+> as an endorsement of anything, including of itself.
+
+---
+
 A first-person dungeon crawler that is also a televised bloodsport.
 
 Nine floors, one cat, four hundred billion viewers. Gravex Interstellar bought the
@@ -168,8 +192,16 @@ keep the parts independent.
 
 ## LICENCE / CREDITS
 
+MIT — see `LICENSE`. Do what you like with it.
+
 three.js is MIT (see `vendor/three/LICENSE`). Everything else — code, textures,
-sounds — is generated in the browser.
+sounds — is generated in the browser at runtime; there are no binary assets in
+this repository.
 
 Dungeon Crawler Carl *inspired*. All names, characters, factions and lore here are
-original: this is **DUNGEON BAIT**, and the cat is **DUCHESS WAFFLE**.
+original: this is **DUNGEON BAIT**, and the cat is **DUCHESS WAFFLE**. No affiliation
+with, or endorsement by, anyone connected to the works it takes its tone from.
+
+Built with [pi](https://github.com/earendil-works/pi-coding-agent) and DeepSeek
+sub-agents. The honest account of how is in `NOTES.md`, `CONTRACTS.md` and
+`BUGS.md` — including the bugs it found in itself.

@@ -4,6 +4,11 @@ DUNGEON BAIT
 A first-person dungeon crawler that is also a televised bloodsport.
 Nine floors. One cat. Four hundred billion viewers.
 
+  NOTE: this is an AI experiment, not a product. It was made for fun, in one
+  sitting, by an AI coding agent given a loose prompt and left to it. It is not
+  commercial, not supported, and not meant to be taken seriously as a release.
+  It is a demonstration of what a model can build when nobody is steering.
+
 HOW TO START
 ------------
   Mac:      double-click  Play.command

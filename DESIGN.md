@@ -1,5 +1,8 @@
 # DUNGEON BAIT
 
+> An AI capability experiment, not a product: built in one unattended sitting from a
+> single loose prompt, for fun. Not commercial, not supported. See `README.md`.
+
 A first-person, real-time dungeon crawl that is also a televised bloodsport.
 WebGL / three.js. Plain ES modules, no build step, works offline.
 
