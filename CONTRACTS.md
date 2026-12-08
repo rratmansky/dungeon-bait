@@ -7,7 +7,7 @@ emit an event or put a note in `NOTES.md`.
 ## Running it
 
 ```bash
-cd /Users/rratmansky/dev/scrap/dungeon-bait
+cd ~/dev/games/dungeon-bait
 python3 -m http.server 8123 --bind 127.0.0.1 &   # once, if not already up
 tools/shot.sh /tmp/mine.png 1500 start           # screenshot after starting a run
 ```
