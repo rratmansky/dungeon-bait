@@ -71,6 +71,84 @@ export function lathe(profile, seg = 12) {
   return new THREE.LatheGeometry(pts, seg);
 }
 
+/* ---------------------------------------------------------------- sculpt --
+   Anatomy belongs in the surface, not in blobs stuck onto it. `sculpt` moves
+   every vertex of a geometry along its own normal by a field function, so a
+   chest can have pectorals and a sternum groove and still be one continuous
+   skin. It has to run on an INDEXED geometry (Rig.part makes its copy
+   non-indexed), otherwise recomputing normals gives flat shading. */
+export function sculpt(geo, field) {
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nrm, i).normalize();
+    const d = field(v, n);
+    if (d) {
+      pos.setXYZ(i, v.x + n.x * d, v.y + n.y * d, v.z + n.z * d);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* A soft bump of height `amp` and radius `rad`, centred at `c`. The falloff is
+   a smoothstep, so the surface leaves and rejoins the base shape without a
+   crease. Negative amplitudes make hollows: that is the sternum, the navel,
+   the gutter between two muscles. */
+export function bump(c, rad, amp) {
+  return (v) => {
+    const d = Math.hypot(v.x - c[0], v.y - c[1], v.z - c[2]);
+    if (d >= rad) return 0;
+    const t = 1 - d / rad;
+    return amp * t * t * (3 - 2 * t);
+  };
+}
+
+
+/* A lathe is only as smooth as its profile is dense, and a sculpted surface
+   needs vertices to push around: resample a hand-written profile to a fixed
+   step so the bumps land on geometry instead of falling between rings. */
+export function resample(profile, step) {
+  const out = [profile[0]];
+  for (let i = 1; i < profile.length; i++) {
+    const [r0, y0] = profile[i - 1];
+    const [r1, y1] = profile[i];
+    const n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / step));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      out.push([r0 + (r1 - r0) * t, y0 + (y1 - y0) * t]);
+    }
+  }
+  return out;
+}
+
+/* Sum any number of fields into one. */
+export const fields = (...fs) => (v, n) => {
+  let d = 0;
+  for (const f of fs) d += f(v, n);
+  return d;
+};
+
+/* A muscle is an ellipsoid of influence: same smoothstep, but distance is
+   measured in a squashed space, so a pec can be wide and flat while a calf is
+   tall and narrow. */
+export function muscle(c, rad, amp) {
+  // rad = [rx, ry, rz]
+  return (v) => {
+    const dx = (v.x - c[0]) / rad[0];
+    const dy = (v.y - c[1]) / rad[1];
+    const dz = (v.z - c[2]) / rad[2];
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d >= 1) return 0;
+    const t = 1 - d;
+    return amp * t * t * (3 - 2 * t);
+  };
+}
+
 /* Rounded-rectangle prism: armour plates, shields, tabards. */
 export function plate(w, h, d = 0.06, r = 0.02, bevel = 0.012) {
   const x = w / 2, y = h / 2;

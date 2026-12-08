@@ -19,6 +19,7 @@ import { creatureMat, hotMat } from '../../render/creature.js';
 import {
   Rig, box, sphere, dome, blob, limb, hand, foot, cyl, cone, torus, lathe, plate, tube,
   claw, eyes as eyePair, contactShadow,
+  sculpt, bump, muscle, fields, resample,
 } from '../kit.js';
 import { eyeSet } from './scavenger.js';
 
@@ -82,84 +83,6 @@ function bladeGeo(scale = 1, depth = 0.07, bevel = 0.012) {
    flat plate on a round body is what makes a hand-built mob look like paper. */
 function panel(rTop, rBot, h, halfArc, segs = 16) {
   return new THREE.CylinderGeometry(rTop, rBot, h, segs, 1, true, -halfArc, halfArc * 2);
-}
-
-/* ---------------------------------------------------------------- sculpt --
-   Anatomy belongs in the surface, not in blobs stuck onto it. `sculpt` moves
-   every vertex of a geometry along its own normal by a field function, so a
-   chest can have pectorals and a sternum groove and still be one continuous
-   skin. It has to run on an INDEXED geometry (Rig.part makes its copy
-   non-indexed), otherwise recomputing normals gives flat shading. */
-function sculpt(geo, field) {
-  const pos = geo.attributes.position;
-  const nrm = geo.attributes.normal;
-  const v = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    n.fromBufferAttribute(nrm, i).normalize();
-    const d = field(v, n);
-    if (d) {
-      pos.setXYZ(i, v.x + n.x * d, v.y + n.y * d, v.z + n.z * d);
-    }
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/* A soft bump of height `amp` and radius `rad`, centred at `c`. The falloff is
-   a smoothstep, so the surface leaves and rejoins the base shape without a
-   crease. Negative amplitudes make hollows: that is the sternum, the navel,
-   the gutter between two muscles. */
-function bump(c, rad, amp) {
-  return (v) => {
-    const d = Math.hypot(v.x - c[0], v.y - c[1], v.z - c[2]);
-    if (d >= rad) return 0;
-    const t = 1 - d / rad;
-    return amp * t * t * (3 - 2 * t);
-  };
-}
-
-
-/* A lathe is only as smooth as its profile is dense, and a sculpted surface
-   needs vertices to push around: resample a hand-written profile to a fixed
-   step so the bumps land on geometry instead of falling between rings. */
-function resample(profile, step) {
-  const out = [profile[0]];
-  for (let i = 1; i < profile.length; i++) {
-    const [r0, y0] = profile[i - 1];
-    const [r1, y1] = profile[i];
-    const n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / step));
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      out.push([r0 + (r1 - r0) * t, y0 + (y1 - y0) * t]);
-    }
-  }
-  return out;
-}
-
-/* Sum any number of fields into one. */
-const fields = (...fs) => (v, n) => {
-  let d = 0;
-  for (const f of fs) d += f(v, n);
-  return d;
-};
-
-/* A muscle is an ellipsoid of influence: same smoothstep, but distance is
-   measured in a squashed space, so a pec can be wide and flat while a calf is
-   tall and narrow. */
-function muscle(c, rad, amp) {
-  // rad = [rx, ry, rz]
-  return (v) => {
-    const dx = (v.x - c[0]) / rad[0];
-    const dy = (v.y - c[1]) / rad[1];
-    const dz = (v.z - c[2]) / rad[2];
-    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (d >= 1) return 0;
-    const t = 1 - d;
-    return amp * t * t * (3 - 2 * t);
-  };
 }
 
 /* The brute's arm, shoulder to wrist, as one profile. y runs 0 (shoulder joint)
@@ -448,7 +371,7 @@ function buildBrute(c) {
 
 function buildExecutioner(c) {
   const rig = new Rig();
-  const flesh = creatureMat('hide', { color: mulHex(c.skin, 0.62) });
+  const flesh = creatureMat('hide', { color: mulHex(c.skin, 0.62), subsurface: { strength: 0.45, color: mulHex(c.skin, 1.4), thickness: 0.3 } });
   // all cloth over cloth over leather; the value range is what separates the
   // layers, so the robe sits well below the hood
   const robe = creatureMat('cloth', { color: mulHex(c.cloth, 0.10) });
@@ -463,10 +386,35 @@ function buildExecutioner(c) {
   const edgeHot = hotMat(0xffbe78, { emissive: 0xff8a2a, intensity: 1.15, metalness: 0.6, roughness: 0.32 });
 
   /* ---- trunk: narrow waist under a broad chest ------------------------- */
-  rig.part('root', blob(0.215, { sx: 1.10, sy: 0.82, sz: 0.92, w: 12, h: 9 }), robe, { pos: [0, 1.28, 0] });
-  rig.part('root', blob(0.225, { sx: 1.0, sy: 0.88, sz: 0.86, w: 12, h: 9 }), robe, { pos: [0, 1.52, 0.005] });
-  rig.part('root', blob(0.30, { sx: 1.14, sy: 0.88, sz: 0.86, w: 12, h: 9 }), robe, { pos: [0, 1.78, 0.01] });
-  rig.part('root', blob(0.32, { sx: 1.30, sy: 0.56, sz: 0.84, w: 16, h: 8 }), robe, { pos: [0, 1.97, -0.01] });
+  // one surface from waist to neck. Robe cloth is the only thing on this
+  // creature that catches light, so it hangs in pleats instead of being a cone.
+  const pleats = (n, amp, y0, y1, phase) => (v) => {
+    if (v.y < y0 || v.y > y1) return 0;
+    const rise = Math.min(1, (v.y - y0) / 0.30);
+    const fall = Math.min(1, (y1 - v.y) / 0.10);
+    const th = Math.atan2(v.x, v.z) + phase;
+    // two incommensurate harmonics so the folds are not a cog
+    return amp * rise * fall * (Math.cos(th * n) * 0.7 + Math.cos(th * n * 1.63 + 1.1) * 0.3);
+  };
+  const TRUNK_PROFILE = resample([
+    [0.0008, 1.075], [0.190, 1.100], [0.232, 1.200], [0.243, 1.300],
+    [0.234, 1.410], [0.248, 1.520], [0.286, 1.620], [0.330, 1.700],
+    [0.370, 1.780], [0.398, 1.860], [0.410, 1.930], [0.396, 1.990],
+    [0.322, 2.030], [0.170, 2.058], [0.0008, 2.068],
+  ], 0.02);
+  const TRUNK_ANATOMY = fields(
+    pleats(11, 0.014, 1.10, 1.86, 0.0),
+    pleats(7, 0.010, 1.30, 1.98, 0.6),
+    // a V of folds pulled down from each shoulder to the breastbone
+    muscle([0.150, 1.760, 0.290], [0.090, 0.150, 0.070], -0.014),
+    muscle([-0.150, 1.760, 0.290], [0.090, 0.150, 0.070], -0.014),
+    bump([0, 1.930, 0.300], 0.130, -0.016),          // chest hollow under the cowl
+    bump([0, 1.640, -0.300], 0.110, -0.012),         // the small of the back
+    muscle([0.240, 1.930, 0.060], [0.130, 0.075, 0.240], 0.016),   // trapezius shelf
+    muscle([-0.240, 1.930, 0.060], [0.130, 0.075, 0.240], 0.016),
+  );
+  rig.part('root', sculpt(lathe(TRUNK_PROFILE, 30), TRUNK_ANATOMY), robe, {});
+  // the throat, where the cowl's shadow does not reach
   rig.part('root', cyl(0.10, 0.13, 0.26, 10), flesh, { pos: [0, 2.04, 0.02] });
 
   /* ---- robe: long, heavy, and most of the leg silhouette -------------- */
@@ -577,21 +525,38 @@ function buildExecutioner(c) {
   const arms = [];
   for (const sgn of [1, -1]) {
     const name = sgn > 0 ? 'armR' : 'armL';
-    rig.node(name, 'root', { pos: [sgn * 0.395, 1.94, 0.01] });
+    rig.node(name, 'root', { pos: [sgn * 0.345, 1.94, 0.01] });
     const g = rig.nodes.get(name);
+    // the sleeve's top cap is buried inside the trunk, so it emerges from the
+    // shoulder instead of sitting on it like an epaulette
+    g.rotation.z = sgn * 0.10;
     // The axe side folds up onto the haft, which is where a one-handed grip
     // actually puts the hand; the other arm just hangs. Symmetry here is what
     // made both hands read as decorations.
     const axeSide = sgn > 0;
     const elbow = axeSide ? [0.10, -0.46, 0.06] : [-0.10, -0.38, 0.03];
     const wrist = axeSide ? [-0.055, -0.34, 0.23] : [-0.025, -0.70, 0.13];
-    rig.part(name, blob(0.142, { sx: 1.08, sy: 0.94, sz: 1.04, w: 10, h: 8 }), robe, { pos: [0, -0.04, 0] });
-    // sleeve: a muscle under cloth, swelling over the elbow
-    limbSeg(rig, name, robe, [0, -0.05, 0.0], elbow,
-      { rTop: 0.152, rMid: 0.144, rBot: 0.108, belly: 0.40, seg: 9 });
-    rig.part(name, sphere(0.108, 8, 6), robe, { pos: elbow });                            // elbow
-    limbSeg(rig, name, robe, elbow, wrist,
-      { rTop: 0.114, rMid: 0.106, rBot: 0.072, belly: 0.34, seg: 9 });
+    // the shoulder is the sleeve, not a ball glued over it: the upper arm
+    // starts wide at the joint and swells over the elbow like cloth on a muscle
+    const SLEEVE_FIELD = fields(
+      muscle([0, -0.130, 0.060], [0.105, 0.120, 0.090], 0.020),   // deltoid
+      muscle([0, -0.240, 0.055], [0.085, 0.130, 0.080], 0.016),   // sleeve over the bicep
+      bump([0, -0.400, 0.050], 0.070, -0.012),                    // crease inside the elbow
+      muscle([0, -0.180, -0.075], [0.080, 0.120, 0.070], 0.014),  // triceps under cloth
+    );
+    rig.part(name, sculpt(limb({
+      len: Math.hypot(elbow[0], elbow[1] - 0.02, elbow[2]), rTop: 0.158, rMid: 0.146,
+      rBot: 0.110, belly: 0.40, seg: 16,
+    }), SLEEVE_FIELD), robe, { pos: [0, 0.02, 0], rot: oriDown([0, 0, 0], elbow) });
+    // the elbow keeps its volume; the sphere is only there to fill the corner
+    rig.part(name, sphere(0.106, 9, 7), robe, { pos: elbow });
+    rig.part(name, sculpt(limb({
+      len: Math.hypot(wrist[0] - elbow[0], wrist[1] - elbow[1], wrist[2] - elbow[2]),
+      rTop: 0.112, rMid: 0.106, rBot: 0.072, belly: 0.34, seg: 14,
+    }), fields(
+      muscle([0, -0.110, 0.055], [0.075, 0.100, 0.070], 0.012),  // forearm mass
+      bump([0, -0.230, 0.030], 0.050, -0.008),                   // wrist hollow
+    )), robe, { pos: elbow, rot: oriDown(elbow, wrist) });
     // three wraps of strap around the forearm, square to the arm
     for (let i = 0; i < 3; i++) {
       const f = 0.40 + i * 0.22;
@@ -655,7 +620,7 @@ function buildExecutioner(c) {
   rig.part('pivot', bladeGeo(1.035, 0.032, 0.0), edgeHot, { pos: [0, 0.928, 0], uv: 1.7 });
   rig.part('pivot', claw(0.042, 0.19, 0.10, 7), steel, { pos: [0.045, 0.95, 0], rot: [0, 0, 1.5] });
 
-  const built = rig.build();
+  const built = rig.build({ ao: true });
   const g = built.root;
   g.add(contactShadow(0.72, 0.55));
   g.userData.arms = arms;
