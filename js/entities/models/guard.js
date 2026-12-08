@@ -19,6 +19,7 @@ import { creatureMat, glowMat, hotMat } from '../../render/creature.js';
 import {
   Rig, box, sphere, blob, capsule, cyl, cone, torus, ico, lathe, tube,
   claw, teeth, hand, foot, limb as limbGeo, contactShadow,
+  sculpt, muscle, fields, resample,
 } from '../kit.js';
 
 /* Metres of surface per texture tile — the same figure kit.js uses. */
@@ -123,11 +124,156 @@ function segment(rig, node, mat, a, b, {
     { pos: a, rot: [_eul.x, _eul.y, _eul.z] });
 }
 
+/* ================================ anatomy ================================
+   Armour over a body made of stacked blobs is a body made of stacked blobs:
+   every place two spheres cross leaves an intersection line, and the eye reads
+   those lines as seams in a mannequin. So the bodies here are built the way
+   the brutes in heavy.js are — one lathe for the trunk, one for each bone,
+   with the anatomy pushed into that single surface by `sculpt`.
+
+   A limb is authored in BONE SPACE: y = 0 at the proximal joint, y = -1 at the
+   distal one, radii in metres. That way one bone fits a short free upper arm
+   and the longer forearm of the bent shield arm without the muscles sliding
+   down it. Only y is a fraction; x and z are metres, so a field's rx / rz are
+   centimetres of muscle and its ry is a share of the bone. */
+
+const _qa = new THREE.Quaternion();
+const _ea = new THREE.Euler();
+const _DOWN = new THREE.Vector3(0, -1, 0);
+
+/* Euler that turns a Y-up primitive so its -Y runs along a → b. A bone hangs
+   from its proximal end, so posing one between two joints is this plus the
+   distance. */
+function oriDown(a, b) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+  _qa.setFromUnitVectors(_DOWN, d);
+  _ea.setFromQuaternion(_qa);
+  return [_ea.x, _ea.y, _ea.z];
+}
+
+/* Sculpt a bone-space profile, then hang it from a and stretch it to reach b.
+   `sculpt` runs before rig.part, which is what keeps the normals smooth: the
+   part is un-indexed on the way into the merge. */
+function boneLimb(rig, node, mat, profile, anatomy, a, b, { seg = 18, step = 0.06 } = {}) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 0.001;
+  rig.part(node, sculpt(lathe(resample(profile, step), seg), anatomy), mat,
+    { pos: a, rot: oriDown(a, b), scale: [1, len, 1] });
+}
+
 /* ============================ the Compliance Officer =====================
    2.1 m of padded riot armour and institutional patience. The slab is the
    whole read, so everything else exists to explain why he can hold it up: a
    broad padded torso, a respirator he needs, and a helmet whose only facial
    feature is a slit. */
+/* Crotch to neck. The padding is thick, so the muscle is a rumour rather than
+   a diagram — but a chest, a sternum, ribs, a belly and shoulder blades under
+   it are the difference between a padded man and a padded balloon. Radius is
+   the half-depth; the part is widened on X, so the body is broader than it is
+   deep and the cuirass has a flank to end on. */
+const TORSO_PROFILE = [
+  [0.0008, 0.845], [0.100, 0.855], [0.165, 0.885], [0.208, 0.940],
+  [0.230, 1.010], [0.236, 1.075], [0.232, 1.140], [0.220, 1.215],
+  [0.216, 1.275], [0.220, 1.340], [0.228, 1.400], [0.236, 1.455],
+  [0.240, 1.510], [0.236, 1.555], [0.220, 1.595], [0.183, 1.640],
+  [0.118, 1.665], [0.0008, 1.680],
+];
+
+const TORSO_ANATOMY = fields(
+  // pectorals, wide and flat under the plate, and the gutter between them
+  muscle([0.112, 1.500, 0.140], [0.140, 0.110, 0.135], 0.030),
+  muscle([-0.112, 1.500, 0.140], [0.140, 0.110, 0.135], 0.030),
+  muscle([0, 1.492, 0.240], [0.055, 0.135, 0.030], -0.016),
+  // ribs showing through the padding: two shallow ridges a side
+  muscle([0.118, 1.390, 0.140], [0.120, 0.042, 0.120], 0.014),
+  muscle([-0.118, 1.390, 0.140], [0.120, 0.042, 0.120], 0.014),
+  muscle([0.112, 1.330, 0.145], [0.115, 0.040, 0.115], 0.011),
+  muscle([-0.112, 1.330, 0.145], [0.115, 0.040, 0.115], 0.011),
+  // the line down the middle of the belly, and a gut that hangs over the belt
+  muscle([0, 1.300, 0.235], [0.042, 0.170, 0.030], -0.011),
+  muscle([0, 1.205, 0.130], [0.205, 0.120, 0.140], 0.026),
+  muscle([0, 1.145, 0.222], [0.032, 0.030, 0.022], -0.010),
+  // trapezius climbing into the neck seal
+  muscle([0.140, 1.608, -0.030], [0.110, 0.080, 0.140], 0.026),
+  muscle([-0.140, 1.608, -0.030], [0.110, 0.080, 0.140], 0.026),
+  // shoulder blades, and the spine gutter between them
+  muscle([0.122, 1.520, -0.150], [0.105, 0.140, 0.090], 0.024),
+  muscle([-0.122, 1.520, -0.150], [0.105, 0.140, 0.090], 0.024),
+  muscle([0, 1.470, -0.225], [0.045, 0.150, 0.028], -0.014),
+  muscle([0, 1.300, -0.220], [0.042, 0.120, 0.026], -0.010),
+  // lats, under the arms and over the kidneys
+  muscle([0.208, 1.400, -0.060], [0.085, 0.160, 0.130], 0.020),
+  muscle([-0.208, 1.400, -0.060], [0.085, 0.160, 0.130], 0.020),
+  // glutes: the back of a man in a padded suit is not a barrel either
+  muscle([0.092, 0.968, -0.150], [0.110, 0.088, 0.088], 0.018),
+  muscle([-0.092, 0.968, -0.150], [0.110, 0.088, 0.088], 0.018),
+);
+
+/* Upper arm, shoulder joint to elbow: deltoid cap, a bicep with padding over
+   it, a pinched elbow. */
+const ARM_UP_PROFILE = [
+  [0.0008, 0.11], [0.052, 0.085], [0.076, 0.045], [0.092, 0.000],
+  [0.100, -0.080], [0.104, -0.200], [0.104, -0.320], [0.098, -0.440],
+  [0.090, -0.580], [0.082, -0.700], [0.076, -0.810], [0.073, -0.900],
+  [0.058, -0.970], [0.0008, -1.000],
+];
+
+const ARM_UP_ANATOMY = fields(
+  muscle([0, -0.14, 0.062], [0.080, 0.230, 0.080], 0.020),   // deltoid
+  muscle([0, -0.42, 0.066], [0.066, 0.250, 0.066], 0.017),   // bicep, front
+  muscle([0, -0.48, -0.066], [0.062, 0.300, 0.062], 0.013),  // triceps, back
+  muscle([0, -0.58, 0.078], [0.050, 0.090, 0.045], -0.008),  // padding crease
+  muscle([0, -0.86, 0.062], [0.070, 0.070, 0.050], -0.012),  // elbow crease
+);
+
+/* Forearm, elbow to wrist: the mass swells just below the joint, which is
+   where a forearm is widest, then tapers hard into the wrist. */
+const ARM_LO_PROFILE = [
+  [0.0008, 0.10], [0.050, 0.080], [0.074, 0.045], [0.086, 0.000],
+  [0.091, -0.100], [0.090, -0.220], [0.084, -0.360], [0.076, -0.500],
+  [0.068, -0.640], [0.060, -0.780], [0.052, -0.890], [0.038, -0.960],
+  [0.0008, -1.000],
+];
+
+const ARM_LO_ANATOMY = fields(
+  muscle([0, -0.14, 0.060], [0.070, 0.170, 0.070], 0.015),   // forearm mass
+  muscle([0, -0.16, -0.062], [0.062, 0.190, 0.062], 0.010),
+  muscle([0, -0.86, -0.048], [0.045, 0.080, 0.038], -0.008), // wrist hollow
+  muscle([0, -0.02, 0.066], [0.060, 0.050, 0.045], -0.008),
+);
+
+/* Thigh, hip to knee: quadriceps in front, the vastus tear-drop over the inner
+   knee, hamstrings behind. */
+const THIGH_PROFILE = [
+  [0.0008, 0.10], [0.098, 0.075], [0.136, 0.030], [0.150, -0.020],
+  [0.156, -0.140], [0.158, -0.280], [0.150, -0.420], [0.138, -0.560],
+  [0.126, -0.700], [0.116, -0.820], [0.114, -0.910], [0.098, -0.975],
+  [0.0008, -1.000],
+];
+
+const THIGH_ANATOMY = fields(
+  muscle([0, -0.30, 0.150], [0.125, 0.260, 0.078], 0.032),       // quadriceps
+  muscle([0.070, -0.72, 0.100], [0.070, 0.140, 0.070], 0.020),   // vastus medialis
+  muscle([-0.070, -0.72, 0.100], [0.070, 0.140, 0.070], 0.018),
+  muscle([0, -0.34, -0.150], [0.110, 0.240, 0.072], 0.024),      // hamstring
+  muscle([0, -0.88, 0.100], [0.090, 0.090, 0.055], -0.012),      // above the knee
+);
+
+/* Shin, knee to boot. The greave is steel, so the anatomy is what it is
+   hammered around: a calf, and a crest down the front. */
+const SHIN_PROFILE = [
+  [0.0008, 0.08], [0.070, 0.060], [0.094, 0.025], [0.106, -0.020],
+  [0.113, -0.140], [0.118, -0.280], [0.116, -0.420], [0.106, -0.560],
+  [0.092, -0.700], [0.080, -0.840], [0.077, -0.930], [0.0008, -1.000],
+];
+
+const SHIN_ANATOMY = fields(
+  muscle([0, -0.26, -0.090], [0.100, 0.230, 0.062], 0.028),      // calf
+  muscle([0.055, -0.26, -0.075], [0.055, 0.190, 0.052], 0.016),
+  muscle([-0.055, -0.26, -0.075], [0.055, 0.190, 0.052], 0.016),
+  muscle([0, -0.42, 0.114], [0.045, 0.400, 0.024], 0.012),       // crest of the greave
+  muscle([0, -0.88, -0.070], [0.055, 0.100, 0.040], -0.010),     // achilles gutter
+);
+
 function buildShielder(c) {
   const rig = new Rig();
 
@@ -141,10 +287,13 @@ function buildShielder(c) {
   const brass = creatureMat('brass', { color: 0xc0a878 });                   // rivets, buckle, badge
   const lit = glowMat(0x9fe8ff, 1.9);                                        // visor slit, slab trim
 
-  /* ---- hips and padded torso ------------------------------------------ */
-  rig.part('root', blob(0.21, { sx: 1.20, sy: 0.78, sz: 0.95 }), hide, { pos: [0, 1.03, 0] });
-  rig.part('root', blob(0.25, { sx: 1.10, sy: 0.90, sz: 0.88 }), hide, { pos: [0, 1.27, 0.01] });
-  rig.part('root', blob(0.235, { sx: 1.24, sy: 0.86, sz: 0.84 }), hide, { pos: [0, 1.46, -0.01] });
+  /* ---- hips and padded torso ------------------------------------------
+     The suit is ONE surface. Three stacked blobs gave a gut, a chest and a
+     suit; they also left two intersection lines round the waist, and at any
+     angle the eye reads those as a mannequin's seams. So: one lathe for the
+     silhouette, then the man inside it pushed into the skin. */
+  rig.part('root', sculpt(lathe(resample(TORSO_PROFILE, 0.022), 26), TORSO_ANATOMY), hide,
+    { scale: [1.15, 1.0, 1.0] });
   // padded ribs: three stacked rolls, the read of a body that carries weight
   for (let i = 0; i < 3; i++) {
     rig.part('root', torus(0.205 - i * 0.008, 0.040, 5, 10, Math.PI * 1.05), hide, {
@@ -165,7 +314,9 @@ function buildShielder(c) {
   /* ---- chest armour --------------------------------------------------- */
   rig.part('root', pPlate(0.60, 0.42, 0.10, 0.07), steel, { pos: [0, 1.44, 0.16], rot: [-0.06, 0, 0] });
   rig.part('root', pPlate(0.38, 0.16, 0.075, 0.05), steel, { pos: [0, 1.17, 0.175], rot: [0.08, 0, 0] });
-  rig.part('root', torus(0.16, 0.042, 5, 14), steel, { pos: [0, 1.575, 0.01], rot: [Math.PI / 2, 0, 0] });
+  // the suit's neck seal: it sits on the trunk's own trap shelf now, so it is
+  // sized to the neck instead of to the chest it used to be hiding in
+  rig.part('root', torus(0.138, 0.038, 5, 14), steel, { pos: [0, 1.652, 0.01], rot: [Math.PI / 2, 0, 0] });
   rig.part('root', cyl(0.088, 0.108, 0.19, 10), dark, { pos: [0, 1.625, 0.01] });          // neck
   // two straps over the plate
   for (const sgn of [1, -1]) {
@@ -240,11 +391,11 @@ function buildShielder(c) {
   rig.part('armR', blob(0.10, { sx: 1.05, sy: 0.95, sz: 1.0, w: 10, h: 8 }), hide, { pos: [0.01, -0.02, 0] });
   // upper arm: deltoid pinch at the shoulder, swelling over the bicep, pinching
   // into the elbow
-  segment(rig, 'armR', hide, [0.015, -0.035, 0.0], [0.055, -0.275, 0.022],
-    { rTop: 0.098, rMid: 0.112, rBot: 0.083, belly: 0.42 });
+  boneLimb(rig, 'armR', hide, ARM_UP_PROFILE, ARM_UP_ANATOMY,
+    [0.015, -0.035, 0.0], [0.055, -0.275, 0.022]);
   rig.part('armR', sphere(0.088, 10, 7), steel, { pos: [0.055, -0.285, 0.025] });            // elbow cop
-  segment(rig, 'armR', hide, [0.055, -0.30, 0.025], [0.075, -0.50, 0.058],
-    { rTop: 0.085, rMid: 0.091, rBot: 0.058, belly: 0.30 });
+  boneLimb(rig, 'armR', hide, ARM_LO_PROFILE, ARM_LO_ANATOMY,
+    [0.055, -0.30, 0.025], [0.075, -0.50, 0.058]);
   rig.part('armR', pPlate(0.15, 0.17, 0.08, 0.045), steel, { pos: [0.08, -0.385, 0.088], rot: [-0.18, 0, 0] });
   rig.part('armR', sphere(0.058, 9, 7), dark, { pos: [0.078, -0.515, 0.062] });              // wrist
   // the free hand: four fingers and a thumb, gloved, hanging in a loose fist
@@ -258,11 +409,13 @@ function buildShielder(c) {
   // behind the slab
   const armL = rig.node('armL', 'root', { pos: [-0.385, 1.50, 0] });
   rig.part('armL', blob(0.10, { sx: 1.05, sy: 0.95, sz: 1.0, w: 10, h: 8 }), hide, { pos: [-0.01, -0.02, 0] });
-  segment(rig, 'armL', hide, [-0.015, -0.035, 0.01], [0.035, -0.275, 0.185],
-    { rTop: 0.098, rMid: 0.112, rBot: 0.083, belly: 0.42 });
+  // the shield arm is the bent one, so its bones are the long ones: same
+  // profile, stretched to the joint, and the muscles stay where they belong
+  boneLimb(rig, 'armL', hide, ARM_UP_PROFILE, ARM_UP_ANATOMY,
+    [-0.015, -0.035, 0.01], [0.035, -0.275, 0.185]);
   rig.part('armL', sphere(0.086, 10, 7), steel, { pos: [0.035, -0.285, 0.195] });
-  segment(rig, 'armL', hide, [0.035, -0.30, 0.195], [0.105, -0.355, 0.485],
-    { rTop: 0.083, rMid: 0.09, rBot: 0.058, belly: 0.28 });
+  boneLimb(rig, 'armL', hide, ARM_LO_PROFILE, ARM_LO_ANATOMY,
+    [0.035, -0.30, 0.195], [0.105, -0.355, 0.485]);
   rig.part('armL', pPlate(0.155, 0.28, 0.08, 0.045), steel, { pos: [0.06, -0.33, 0.32], rot: [-1.35, 0.12, 0] });
   rig.part('armL', sphere(0.058, 9, 7), dark, { pos: [0.105, -0.352, 0.478] });              // wrist
   hand(rig, 'armL', hide, {
@@ -273,12 +426,12 @@ function buildShielder(c) {
   /* ---- legs: profiled thigh and calf into a real boot ----------------- */
   for (const [name, sgn] of [['legR', 1], ['legL', -1]]) {
     rig.node(name, 'root', { pos: [sgn * 0.16, 1.02, 0] });
-    segment(rig, name, hide, [0, 0.01, 0], [0, -0.41, 0.02],
-      { rTop: 0.148, rMid: 0.158, rBot: 0.118, belly: 0.44 });                              // thigh
+    boneLimb(rig, name, hide, THIGH_PROFILE, THIGH_ANATOMY,
+      [0, 0.01, 0], [0, -0.41, 0.02]);                                                       // thigh
     rig.part(name, sphere(0.122, 10, 7), steel, { pos: [0, -0.415, 0.03] });                // knee
     rig.part(name, pPlate(0.20, 0.16, 0.09, 0.05), steel, { pos: [0, -0.43, 0.12], rot: [0.12, 0, 0] });
-    segment(rig, name, steel, [0, -0.44, 0.025], [0, -0.79, 0.03],
-      { rTop: 0.115, rMid: 0.126, rBot: 0.078, belly: 0.30 });                              // shin
+    boneLimb(rig, name, steel, SHIN_PROFILE, SHIN_ANATOMY,
+      [0, -0.44, 0.025], [0, -0.79, 0.03]);                                                  // greave
     rig.part(name, pPlate(0.17, 0.26, 0.075, 0.045), steel, { pos: [0, -0.62, 0.108], rot: [-0.04, 0, 0] });
     // boot: a shaft, then a foot with a welt, a heel and a capped toe box — a
     // boot has a toe, not toes
@@ -294,7 +447,9 @@ function buildShielder(c) {
     rig.part(name, pPlate(0.170, 0.145, 0.055, 0.040), dark, { pos: [0, -0.972, -0.148], rot: [0.14, 0, 0] });
     // a capped toe box: a shell that wraps the toe, not a plate stuck on its end
     rig.part(name, blob(0.112, { sx: 1.04, sy: 0.68, sz: 1.30 }), steel, { pos: [0, -0.985, 0.175], rot: [-0.16, 0, 0] });
-    rig.part(name, torus(0.116, 0.013, 5, 12), brass, { pos: [0, -0.792, 0.035], rot: [Math.PI / 2, 0, 0] });
+    // the greave's bottom rim. Steel, not brass: it is the edge of the greave,
+    // and two brass buckets is two draw calls for a ring you read at 1 m.
+    rig.part(name, torus(0.116, 0.013, 5, 12), steel, { pos: [0, -0.792, 0.035], rot: [Math.PI / 2, 0, 0] });
   }
 
   /* ---- the slab ------------------------------------------------------- */
@@ -336,7 +491,7 @@ function buildShielder(c) {
   rig.part('shield', pBox(0.36, 0.06, 0.05), dark, { pos: [-0.26, 0.04, -0.09] });
   rig.part('shield', pBox(0.09, 0.34, 0.06), dark, { pos: [0.28, 0.10, -0.095] });
 
-  const built = rig.build();
+  const built = rig.build({ ao: true });
   const g = built.root;
 
   /* The flash plane. Its own material, its own mesh, opacity 0 — mobs.js writes
@@ -368,10 +523,88 @@ function buildShielder(c) {
    stance, a hexagonal barrel chest over a pinched waist, an asymmetric
    shoulder line, and a head that is a value step lighter than the body under
    it, so the face separates from the torso at the bottom of the stairs. */
+
+/* Pelvis to trap shelf, in one surface. Radius is the half-depth and the part
+   is widened on X: the Warden is broad, but he is not a cylinder. Three stacked
+   primitives used to do this job, and where they met they left a seam a metre
+   of bronze could not hide. */
+const WARDEN_TRUNK_PROFILE = [
+  [0.0008, 1.880], [0.180, 1.900], [0.320, 1.940], [0.410, 1.980],
+  [0.450, 2.030], [0.462, 2.100], [0.452, 2.170], [0.430, 2.240],
+  [0.420, 2.310], [0.436, 2.380], [0.474, 2.460], [0.524, 2.550],
+  [0.582, 2.650], [0.634, 2.760], [0.672, 2.860], [0.698, 2.950],
+  [0.698, 3.030], [0.684, 3.100], [0.660, 3.170], [0.622, 3.240],
+  [0.566, 3.300], [0.460, 3.350], [0.270, 3.390], [0.0008, 3.420],
+];
+
+/* Coarse and bold, because this body is read from the bottom of the stairs: a
+   trap shelf you could park on, pecs split by a real gutter, lat insertions,
+   a gut under the plate, and a spine ridge no one but the player behind him
+   ever sees. */
+const WARDEN_TRUNK_ANATOMY = fields(
+  // pectorals: two slabs, and the gutter between them
+  muscle([0.290, 2.870, 0.500], [0.255, 0.185, 0.310], 0.080),
+  muscle([-0.290, 2.870, 0.500], [0.255, 0.185, 0.310], 0.080),
+  muscle([0, 2.860, 0.650], [0.060, 0.240, 0.080], -0.065),
+  muscle([0, 3.075, 0.560], [0.230, 0.055, 0.130], -0.022),   // clavicle hollow
+  // the shelf: trapezius from the neck out over the shoulder joints
+  muscle([0.300, 3.250, -0.020], [0.340, 0.120, 0.370], 0.078),
+  muscle([-0.300, 3.250, -0.020], [0.340, 0.120, 0.370], 0.078),
+  muscle([0.130, 3.330, -0.060], [0.140, 0.090, 0.240], 0.048),
+  muscle([-0.130, 3.330, -0.060], [0.140, 0.090, 0.240], 0.048),
+  // lats, and where they insert under the arm
+  muscle([0.420, 2.620, -0.220], [0.220, 0.300, 0.260], 0.055),
+  muscle([-0.420, 2.620, -0.220], [0.220, 0.300, 0.260], 0.055),
+  muscle([0.450, 2.860, -0.110], [0.170, 0.170, 0.210], 0.034),
+  muscle([-0.450, 2.860, -0.110], [0.170, 0.170, 0.210], 0.034),
+  // the gut over the belt, and the navel sunk into it
+  muscle([0, 2.285, 0.150], [0.340, 0.150, 0.310], 0.044),
+  muscle([0, 2.235, 0.395], [0.048, 0.048, 0.048], -0.026),
+  // the spine: a ridge down the middle, hollowed either side of it
+  muscle([0, 2.780, -0.618], [0.078, 0.330, 0.088], 0.065),
+  muscle([0, 2.360, -0.395], [0.070, 0.180, 0.070], 0.030),
+  muscle([0.170, 2.720, -0.580], [0.090, 0.260, 0.100], -0.044),
+  muscle([-0.170, 2.720, -0.580], [0.090, 0.260, 0.100], -0.044),
+  // glutes, and the crease between them
+  muscle([0.215, 2.095, -0.360], [0.220, 0.155, 0.160], 0.046),
+  muscle([-0.215, 2.095, -0.360], [0.220, 0.155, 0.160], 0.046),
+  muscle([0, 2.075, -0.470], [0.045, 0.150, 0.060], -0.030),
+);
+
+/* Arm bones, in bone space. Bigger and bolder than the shielder's: the deltoid
+   is a boulder and the elbow crease is a cut, not a dimple. */
+const WARDEN_ARM_UP_PROFILE = [
+  [0.0008, 0.22], [0.110, 0.180], [0.165, 0.100], [0.200, 0.000],
+  [0.222, -0.140], [0.238, -0.300], [0.246, -0.440], [0.232, -0.580],
+  [0.216, -0.700], [0.200, -0.820], [0.188, -0.900], [0.150, -0.975],
+  [0.0008, -1.000],
+];
+
+const WARDEN_ARM_UP_ANATOMY = fields(
+  muscle([0, -0.04, 0.140], [0.215, 0.260, 0.215], 0.055),   // deltoid, capping the joint
+  muscle([0, -0.50, 0.165], [0.190, 0.250, 0.190], 0.050),   // bicep
+  muscle([0, -0.52, -0.175], [0.180, 0.290, 0.180], 0.045),  // triceps
+  muscle([0, -0.40, 0.200], [0.100, 0.090, 0.070], -0.018),  // under the deltoid
+  muscle([0, -0.88, 0.160], [0.140, 0.060, 0.115], -0.038),  // elbow crease
+);
+
+const WARDEN_ARM_LO_PROFILE = [
+  [0.0008, 0.16], [0.090, 0.130], [0.140, 0.060], [0.180, 0.000],
+  [0.196, -0.140], [0.204, -0.280], [0.196, -0.440], [0.184, -0.600],
+  [0.170, -0.740], [0.150, -0.860], [0.126, -0.930], [0.0008, -1.000],
+];
+
+const WARDEN_ARM_LO_ANATOMY = fields(
+  muscle([0, -0.20, 0.135], [0.170, 0.220, 0.170], 0.040),   // forearm mass
+  muscle([0, -0.22, -0.145], [0.155, 0.250, 0.150], 0.030),
+  muscle([0, -0.55, 0.150], [0.110, 0.150, 0.100], -0.014),
+  muscle([0, -0.90, -0.100], [0.100, 0.060, 0.080], -0.018), // wrist hollow
+);
+
 function buildBoss(c) {
   const rig = new Rig();
 
-  const hide = creatureMat('hide', { color: c.skin, roughness: 0.84 });
+  const hide = creatureMat('hide', { color: c.skin, roughness: 0.84, subsurface: { strength: 0.45, color: mulHex(c.skin, 1.35), thickness: 0.28 } });
   const hideLt = creatureMat('hide', { color: lift(c.skin, 0.30), roughness: 0.8 });
   // metal on this floor has no bright sky to reflect, so a mirror-finish brass
   // renders black. Keep the metalness honest and let the base colour carry it.
@@ -416,8 +649,8 @@ function buildBoss(c) {
   legs.reverse();
 
   /* ---- hips and the banded tabard ------------------------------------- */
-  rig.part('root', blob(0.46, { sx: 1.34, sy: 0.80, sz: 0.96 }), hide, { pos: [0, 2.06, 0] });
-  // armoured hip caps over the joints
+  // the pelvis is the bottom of the trunk below, not a ball bolted under the
+  // ribs, so the only thing to build here is the armour over it
   for (const sgn of [1, -1]) {
     rig.part('root', pPlate(0.32, 0.28, 0.11, 0.09), iron, { pos: [sgn * 0.46, 2.00, 0.16], rot: [0.18, sgn * 0.3, sgn * 0.24] });
   }
@@ -451,11 +684,12 @@ function buildBoss(c) {
   rig.part('root', torus(0.50, 0.05, 6, 18), iron, { pos: [0, 2.21, 0.02], rot: [Math.PI / 2, 0.04, 0] });
   rig.part('root', pPlate(0.24, 0.19, 0.05, 0.04), brass, { pos: [0, 2.20, 0.48], rot: [-0.08, 0, 0] });
 
-  /* ---- torso: barrel chest, pinched waist, high traps ----------------- */
-  rig.part('root', cyl(0.84, 0.54, 0.86, 6), hide, { pos: [0, 2.74, 0], rot: [0, Math.PI / 6, 0] });
-  // the high trapezius ridge: the silhouette that says something is coming
-  rig.part('root', blob(0.44, { sx: 1.50, sy: 0.44, sz: 0.80 }), hide, { pos: [0, 3.26, -0.07], rot: [-0.14, 0, 0] });
-  rig.part('root', blob(0.32, { sx: 1.0, sy: 0.7, sz: 0.7 }), hide, { pos: [0, 2.30, -0.26] });
+  /* ---- torso: barrel chest, pinched waist, high traps -----------------
+     One surface from the pelvis to the top of the trap shelf. The Warden is a
+     wall of muscle under that bronze, and a wall of muscle that is three
+     primitives has three seams in it. */
+  rig.part('root', sculpt(lathe(resample(WARDEN_TRUNK_PROFILE, 0.035), 30), WARDEN_TRUNK_ANATOMY), hide,
+    { scale: [1.19, 1.0, 1.0] });
 
   /* ---- brass breastplate with an embossed sigil -----------------------
      A cuirass wrapping the chest. The flanks stay bare hide, so the torso
@@ -517,16 +751,17 @@ function buildBoss(c) {
       }
     }
     // upper arm: a shoulder pinch, a heavy bicep, a hard taper into the elbow
-    segment(rig, name, hide, [sgn * 0.06, -0.16, 0.0], [sgn * 0.155, -0.62, 0.10],
-      { rTop: 0.215, rMid: 0.248, rBot: 0.185, belly: 0.44, seg: 10 });
+    boneLimb(rig, name, hide, WARDEN_ARM_UP_PROFILE, WARDEN_ARM_UP_ANATOMY,
+      [sgn * 0.06, -0.16, 0.0], [sgn * 0.155, -0.62, 0.10], { seg: 22, step: 0.05 });
     rig.part(name, lo(0.20), iron, { pos: [sgn * 0.165, -0.66, 0.11] });                     // elbow cop
     // forearm angles forward like a knuckle-dragger's, which is also what makes
     // the hand's forward-pointing fingers land where a fist should be
-    segment(rig, name, hide, [sgn * 0.165, -0.69, 0.11], [sgn * 0.215, -1.10, 0.33],
-      { rTop: 0.195, rMid: 0.205, rBot: 0.118, belly: 0.28, seg: 10 });
+    boneLimb(rig, name, hide, WARDEN_ARM_LO_PROFILE, WARDEN_ARM_LO_ANATOMY,
+      [sgn * 0.165, -0.69, 0.11], [sgn * 0.215, -1.10, 0.33], { seg: 22, step: 0.05 });
     // the bracer stops above the wrist: at 0.29 long it reached past the palm
     // and swallowed the whole hand, leaving only the claws showing
-    rig.part(name, lathe([[0.20, 0], [0.21, 0.07], [0.195, 0.13]], 10), brass,
+    // the bracer sits on the forearm below the wrist swell, not around it
+    rig.part(name, lathe([[0.190, 0], [0.198, 0.07], [0.184, 0.13]], 10), brass,
       { pos: [sgn * 0.195, -0.99, 0.26], rot: [0.55, 0, 0] });                                // bracer
     // a hand that could hold a floor: four fingers and a thumb, closed into a
     // fist with bone claws
@@ -614,7 +849,7 @@ function buildBoss(c) {
     { pos: [0, -1.08, 0] });
   rig.part('chain', sphere(0.058, 8, 6), brass, { pos: [0, -1.14, 0] });
 
-  const built = rig.build();
+  const built = rig.build({ ao: true });
   const g = built.root;
   g.add(contactShadow(1.4, 0.58));
 
