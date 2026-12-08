@@ -14,6 +14,19 @@ tools/shot.sh /tmp/mine.png 1500 start           # screenshot after starting a r
 
 `tools/shot.sh` prints console errors. Zero uncaught errors is the bar.
 
+Two more benches, both for looking at creatures rather than floors:
+
+```bash
+tools/model-shot.sh /tmp/m.png "kinds=squatter,rat&az=25&dist=2.4&y=0.9"   # model studio
+tools/model-shot.sh /tmp/m.png "from=js/entities/models/heavy.js&kinds=brute"
+tools/mob-shot.sh   /tmp/g.png "squatter,rat,brute" 5.5                     # in-game, HUD off
+```
+
+`tools/models.html` is the studio: a turntable with the game's lighting rig.
+`?from=<module>` renders the builds in an unmerged module before it is wired
+into the game, `?tex=<kind>` shows a creature material's three maps full-bleed,
+and the console line `MODELS n | draws X | tris Y` is the per-mob cost check.
+
 ## Module boundaries
 
 | path | owner | job |
@@ -24,6 +37,9 @@ tools/shot.sh /tmp/mine.png 1500 start           # screenshot after starting a r
 | `js/world/floorgen.js`, `themes.js`, `props.js` | worldgen | level generation, palettes, prop sets |
 | `js/world/collision.js` | core | grid collision (do not change signatures) |
 | `js/world/floorMesh.js`, `js/render/materials.js` | visuals | geometry, lighting, textures, interiors |
+| `js/render/creature.js` | creatures | creature surface library (fur/hide/steel/… + normal maps + env map) |
+| `js/entities/kit.js` | creatures | creature geometry kit (`Rig`, primitives, eyes, hands, contact shadow) |
+| `js/entities/models/*.js` | creatures | the creature builds, one module per family |
 | `js/entities/mobs.js`, `donut.js` | creatures | mob AI + boss, the cat |
 | `js/entities/player.js`, `js/systems/combat.js` | core | movement, damage |
 | `js/systems/director.js` | core | hype, escalation, commentary, achievements |
@@ -127,6 +143,52 @@ achievement {id,name,desc}    a trophy was handed out
 
 Narrator helpers (`js/ui/narrator.js`): `narrate`, `ai`, `playerSays`, `waffleSays`,
 `toast(text,{kind,icon,sub,ttl})`, `achievement(name,desc,tier)`.
+
+### Creature builds — `js/entities/models/<family>.js`
+
+Each module exports build functions and a `BUILDS` map:
+
+```js
+export function buildBrute(c) { ... }              // c = { skin, cloth } from MOB_KINDS
+export const BUILDS = { brute: buildBrute };
+```
+
+A build returns a `THREE.Group` with this `userData`, which `Mob.animate()`
+drives (do not rename these keys):
+
+```js
+{ arms: [rightGroup, leftGroup],   // shoulder nodes, rotated on X to swing
+  legs: [rightGroup, leftGroup],   // hip nodes, rotated on X to walk (optional)
+  head: Group,                     // head node (optional)
+  rim: null,                       // the old inverted-hull outline; unused
+  /* per-kind extras the game animates, keep the ones your kind's old build set:
+     orb, hover, ring, crown, chain, pivot, summonRing, summonOrb, fins, sac,
+     cap, shieldGlow */ }
+```
+
+Every build is authored facing **+Z** with feet at **y = 0**, uses `Rig` nodes so
+parts merge into a handful of draw calls, tints the shared `creatureMat()` textures
+with `color` rather than shipping its own, and adds `contactShadow()` so the mob
+has weight on the floor. Budget: under ~30 draw calls and ~22k triangles (one draw
+per animated node per material; the old 20/15k target was set before limbs were
+built from real anatomy).
+
+Anatomy helpers, so limbs stop being capsules (`js/entities/kit.js`):
+
+```js
+limb({ len, rTop, rMid, rBot, belly, seg })   // -> geometry, y 0 down to -len:
+//   swells at the muscle belly and pinches at both joints. Use for upper arm,
+//   forearm, thigh, shin. Pair it with a sphere at each joint.
+foot(rig, node, mat, { pos, rot, scale, len, w, toes, clawMat, clawLen, toeR, bare })
+//   heel + instep + ball + tapered toes (+ claws). Sole on y = 0 of the node.
+hand(rig, node, mat, { pos, rot, scale, spread, curl, digits, len, r, thumb, claws })
+//   palm + knuckle bar + 3-segment fingers with knuckles + a thumb set low across
+//   the palm. rot: [Math.PI / 2 - 0.2, 0, 0] hangs it fingers-down.
+```
+
+The reference build is `js/entities/models/scavenger.js` (squatter + rat): limb
+profiles, four-fingered hands with claws, four-toed feet. The bar for a new build
+is that at 2 m you can count the fingers and toes.
 
 ## Rules
 

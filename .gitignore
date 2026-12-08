@@ -9,3 +9,9 @@ dungeon-bait.zip
 # dev tooling
 .playwright-cli/
 node_modules/
+
+# local agent state
+.pi/
+
+# scratch: the pre-v2 mob builds, kept only for before/after bench shots
+js/entities/_old-mobs.js

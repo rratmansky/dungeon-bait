@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>MODEL STUDIO — DUNGEON BAIT</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0a0f; overflow: hidden; }
+  canvas { display: block; }
+  #tag { position: fixed; left: 12px; bottom: 10px; font: 11px/1.5 ui-monospace, Menlo, monospace;
+         color: #8b8b96; letter-spacing: .08em; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../vendor/three/three.module.js", "three/addons/": "../vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<div id="tag"></div>
+<script type="module">
+/* A bench for looking at the creature models up close. Not shipped in the zip.
+   ?kinds=squatter,rat  ?az=0  ?dist=5  ?y=1.1  ?lift=0  ?grid=1  ?spin=1 */
+import * as THREE from 'three';
+import { MOB_KINDS } from '../js/entities/mobs.js';
+import { Donut } from '../js/entities/donut.js';
+
+/* ?from=js/entities/models/heavy.js imports BUILDS from an in-progress module,
+   so a build can be looked at before it is wired into the game. */
+const modUrl = new URLSearchParams(location.search).get('from');
+let EXTRA = null;
+if (modUrl) {
+  try {
+    const m = await import(new URL('/' + modUrl.replace(/^\/+/, ''), location.origin).href);
+    EXTRA = m.BUILDS || null;
+  } catch (e) {
+    document.getElementById('tag').textContent = 'IMPORT FAILED: ' + e.message;
+    console.error(e);
+  }
+}
+
+const q = new URLSearchParams(location.search);
+const kinds = (q.get('kinds') || Object.keys(MOB_KINDS).join(',')).split(',').filter(Boolean);
+document.getElementById('tag').textContent = kinds.join(' · ');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = Number(q.get('exposure') || 1.05);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a0a0f);
+scene.fog = new THREE.FogExp2(0x0a0a0f, 1 / 46);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 200);
+
+/* ?tex=hide draws a material's albedo / normal / roughness maps full-bleed,
+   which is the quickest way to tell whether a surface problem is the texture
+   or the lighting. */
+const texKind = new URLSearchParams(location.search).get('tex');
+if (texKind) {
+  const { creatureMat } = await import('../js/render/creature.js');
+  const m = creatureMat(texKind, {});
+  const row = document.createElement('div');
+  row.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;background:#000';
+  for (const [label, t] of [['albedo', m.map], ['normal', m.normalMap], ['rough', m.roughnessMap]]) {
+    const img = t.image;
+    img.style.cssText = 'width:32vw;height:32vw;image-rendering:auto;border:1px solid #333';
+    row.appendChild(img);
+    void label;
+  }
+  document.body.appendChild(row);
+  document.getElementById('tag').textContent = texKind + ' — albedo / normal / roughness';
+}
+
+/* Lights copied from the basement floor so an upgrade here is an upgrade there. */
+scene.add(new THREE.AmbientLight(0x9a95a8, 2.6));
+scene.add(new THREE.HemisphereLight(0xffb066, 0x2a2018, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.1);
+key.position.set(6, 14, 8);
+scene.add(key);
+
+function stageLight(x, y, z, color = 0xffb066, intensity = 9, dist = 16) {
+  const l = new THREE.PointLight(color, intensity, dist, 1.75);
+  l.position.set(x, y, z);
+  scene.add(l);
+  return l;
+}
+
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(80, 80),
+  new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.95, metalness: 0.05 }),
+);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+/* one mob per 2.2m, centred */
+/* ?probe=1: one raw capsule, one merged node, side by side. Isolates whether a
+   shading artefact is the texture, the primitive, or the merge. */
+if (new URLSearchParams(location.search).get('probe')) {
+  const { creatureMat } = await import('../js/render/creature.js');
+  const { Rig, capsule } = await import('../js/entities/kit.js');
+  // a checker makes the UV layout obvious
+  const ck = document.createElement('canvas'); ck.width = ck.height = 256;
+  const cx2 = ck.getContext('2d');
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    cx2.fillStyle = (x + y) % 2 ? '#d8d0c0' : '#303030';
+    cx2.fillRect(x * 32, y * 32, 32, 32);
+  }
+  const ckTex = new THREE.CanvasTexture(ck); ckTex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshStandardMaterial({ map: ckTex, roughness: 0.8 });
+  void creatureMat;
+  const a = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.3, 5, 12), mat);
+  a.position.x = -0.5; a.position.y = 1;
+  const rig = new Rig();
+  rig.part('root', capsule(0.07, 0.3, 5, 12), mat, { pos: [0.5, 1, 0] });
+  scene.add(a, rig.build().root);
+}
+
+const objs = [];
+let n = 0;
+const repeat = Number(q.get('n') || 1);
+const list = [];
+for (let i = 0; i < repeat; i++) list.push(...kinds);
+for (const k of list) {
+  let g;
+  if (k === 'waffle') g = Donut.prototype.build();
+  else if (EXTRA && EXTRA[k]) g = EXTRA[k]({ skin: MOB_KINDS[k]?.skin ?? 0x9ab47a, cloth: MOB_KINDS[k]?.cloth ?? 0x6a6a72 });
+  else if (MOB_KINDS[k]) g = MOB_KINDS[k].build({ skin: MOB_KINDS[k].skin, cloth: MOB_KINDS[k].cloth });
+  else continue;
+  g.position.x = (n - (list.length - 1) / 2) * Number(q.get('gap') || 2.2);
+  scene.add(g);
+  // one warm fill per model, the way the player's lamp actually falls on it
+  scene.add(stageLight(g.position.x, 2.6, 1.9, 0xffeedd, 16, 14));
+  objs.push(g);
+  n++;
+}
+
+const lift = Number(q.get('lift') || 0);
+const target = new THREE.Vector3(0, Number(q.get('y') || 1.3), 0);
+const az = (Number(q.get('az') || 0) * Math.PI) / 180;
+const dist = Number(q.get('dist') || 7.5);
+camera.position.set(Math.sin(az) * dist, target.y + dist * 0.22, Math.cos(az) * dist);
+camera.position.y += lift;
+camera.lookAt(target);
+scene.add(stageLight(0, 4.2, 3.4, 0xffeedd, 20, 26));
+scene.add(stageLight(-5, 3, -3, 0x6f7ba8, 10, 22));
+
+/* a turntable instead of a controls object: no extra dependency, and a
+   screenshot 700ms in is always the same angle */
+const spin = q.get('spin') === '1';
+const speed = Number(q.get('speed') || 0.6);
+let t = 0;
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+let logged = false;
+function frame(dt) {
+  t += dt;
+  if (spin) for (const o of objs) o.rotation.y = t * speed;
+  renderer.render(scene, camera);
+  if (!logged) {
+    logged = true;
+    const r = renderer.info.render;
+    console.log(`MODELS ${objs.length} | draws ${r.calls} | tris ${r.triangles}`);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* expose for the screenshot script: rotate to an exact angle */
+window.studio = {
+  setAz(deg) {
+    const a = (deg * Math.PI) / 180;
+    camera.position.set(Math.sin(a) * dist, target.y + dist * 0.22 + lift, Math.cos(a) * dist);
+    camera.lookAt(target);
+  },
+  scene,
+  renderer,
+};
+</script>
+</body>
+</html>

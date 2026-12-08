@@ -11,7 +11,13 @@ import * as THREE from 'three';
 import { bus } from '../core/events.js';
 import { CFG } from '../core/config.js';
 import { State, addXp, addCredits, addHype, addCarnage } from '../state.js';
-import { surfaceMaterial, neonMaterial } from '../render/materials.js';
+import { neonMaterial } from '../render/materials.js';
+import { squatter as buildSquatter, rat as buildRat } from './models/scavenger.js';
+import { spitter as buildSpitter } from './models/bile.js';
+import { buildBrute, buildExecutioner } from './models/heavy.js';
+import { buildShielder, buildBoss } from './models/guard.js';
+import { buildCaster, buildSummoner } from './models/arcane.js';
+import { buildMannequin, buildDrone, buildSpore, buildCharger } from './models/odd.js';
 
 let uid = 1;
 
@@ -33,392 +39,6 @@ function part(geo, mat, x, y, z) {
   return m;
 }
 
-function eyes(g, x, y, z, color, intensity = 2.2, size = 0.05) {
-  const mat = neonMaterial(color, intensity);
-  const a = part(new THREE.SphereGeometry(size, 6, 5), mat, x, y, z);
-  const b = part(new THREE.SphereGeometry(size, 6, 5), mat, -x, y, z);
-  g.add(a, b);
-  return [a, b];
-}
-
-function buildGoblin(c) {
-  const g = new THREE.Group();
-  const skin = surfaceMaterial('rock', { color: c.skin, roughness: 0.9, override: { base: '#5a6a44', accent: '#8aa060' } });
-  const cloth = surfaceMaterial('wall', { color: c.cloth, roughness: 1, override: { base: '#2a2a30', accent: '#3a3a44', mortar: '#15161a', rows: 5 } });
-  const body = part(new THREE.CapsuleGeometry(0.34, 0.5, 4, 8), cloth, 0, 0.72, 0);
-  const head = part(new THREE.IcosahedronGeometry(0.28, 0), skin, 0, 1.32, 0.04);
-  const earMat = surfaceMaterial('rock', {
-    color: 0xd8e6a8, emissive: 0x6a7a30, emissiveIntensity: 0.5,
-    override: { base: '#8a9a5a', accent: '#c8d890' },
-  });
-  const earL = part(new THREE.ConeGeometry(0.12, 0.36, 4), earMat, 0.27, 1.42, 0);
-  const earR = part(new THREE.ConeGeometry(0.12, 0.36, 4), earMat, -0.27, 1.42, 0);
-  earL.rotation.z = 1.1; earR.rotation.z = -1.1;
-  const eyeMat = neonMaterial(0xffe04a, 1.5);
-  const eyeL = part(new THREE.SphereGeometry(0.045, 6, 5), eyeMat, 0.1, 1.36, 0.24);
-  const eyeR = part(new THREE.SphereGeometry(0.045, 6, 5), eyeMat, -0.1, 1.36, 0.24);
-  const armL = part(new THREE.CapsuleGeometry(0.08, 0.42, 3, 6), skin, 0.36, 0.8, 0);
-  const armR = part(new THREE.CapsuleGeometry(0.08, 0.42, 3, 6), skin, -0.36, 0.8, 0);
-  armL.rotation.z = 0.22; armR.rotation.z = -0.22;
-  g.add(body, head, earL, earR, eyeL, eyeR, armL, armR);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.rim = body;
-  return g;
-}
-
-/* The rat is the one build that used to face -Z. Flipped to match the rest.
-   Small mobs vanish into a dark floor, so this one is deliberately pale, with
-   ears and a lit tail tip that survive fog. */
-function buildRat(c) {
-  const g = new THREE.Group();
-  const fur = surfaceMaterial('rock', { color: c.skin, roughness: 1, override: { base: '#7a6a56', accent: '#b8a488' } });
-  const body = part(new THREE.CapsuleGeometry(0.24, 0.44, 4, 7), fur, 0, 0.44, 0);
-  body.rotation.x = Math.PI / 2;
-  const head = part(new THREE.ConeGeometry(0.21, 0.42, 6), fur, 0, 0.46, 0.44);
-  head.rotation.x = Math.PI / 2;
-  // ears and tail are the read at range: pale pink, lit, bigger than life
-  const earMat = neonMaterial(0xff9a9a, 1.0);
-  const earGeo = new THREE.ConeGeometry(0.14, 0.32, 5);
-  const earL = part(earGeo, earMat, 0.15, 0.7, 0.34);
-  const earR = part(earGeo, earMat, -0.15, 0.7, 0.34);
-  earL.rotation.z = 0.5; earR.rotation.z = -0.5;
-  earL.rotation.x = 0.2; earR.rotation.x = 0.2;
-  const tail = part(new THREE.CylinderGeometry(0.05, 0.016, 1.1, 5), neonMaterial(0xffb0b0, 2.0), 0, 0.46, -0.62);
-  tail.rotation.x = -Math.PI / 2.15;
-  const eyeMat = neonMaterial(0xff5050, 2.6);
-  const e1 = part(new THREE.SphereGeometry(0.048, 5, 4), eyeMat, 0.09, 0.54, 0.5);
-  const e2 = part(new THREE.SphereGeometry(0.048, 5, 4), eyeMat, -0.09, 0.54, 0.5);
-  g.add(body, head, earL, earR, tail, e1, e2);
-  g.userData.head = head;
-  g.userData.rim = body;
-  return g;
-}
-
-function buildBrute(c) {
-  const g = new THREE.Group();
-  const flesh = surfaceMaterial('rock', { color: c.skin, roughness: 0.95, override: { base: '#5a2a24', accent: '#8a4038' } });
-  const metal = surfaceMaterial('metal', { color: c.cloth, metalness: 0.7, roughness: 0.5 });
-  const body = part(new THREE.CapsuleGeometry(0.62, 0.9, 5, 10), flesh, 0, 1.35, 0);
-  const head = part(new THREE.IcosahedronGeometry(0.4, 0), flesh, 0, 2.2, 0.06);
-  const shoulderL = part(new THREE.BoxGeometry(0.4, 0.3, 0.4), metal, 0.7, 2.0, 0);
-  const shoulderR = part(new THREE.BoxGeometry(0.4, 0.3, 0.4), metal, -0.7, 2.0, 0);
-  const armL = part(new THREE.CapsuleGeometry(0.16, 0.8, 3, 7), flesh, 0.78, 1.5, 0);
-  const armR = part(new THREE.CapsuleGeometry(0.16, 0.8, 3, 7), flesh, -0.78, 1.5, 0);
-  const eyeMat = neonMaterial(0xff2020, 2.4);
-  const e1 = part(new THREE.SphereGeometry(0.07, 6, 5), eyeMat, 0.15, 2.28, 0.34);
-  const e2 = part(new THREE.SphereGeometry(0.07, 6, 5), eyeMat, -0.15, 2.28, 0.34);
-  g.add(body, head, shoulderL, shoulderR, armL, armR, e1, e2);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.rim = body;
-  return g;
-}
-
-function buildCaster(c) {
-  const g = new THREE.Group();
-  const robe = surfaceMaterial('wall', { color: c.cloth, roughness: 1, override: { base: '#322c3c', accent: '#4e4560', mortar: '#181520', rows: 5 } });
-  const body = part(new THREE.ConeGeometry(0.42, 1.5, 8), robe, 0, 0.75, 0);
-  const hood = part(new THREE.ConeGeometry(0.3, 0.5, 8), robe, 0, 1.6, 0);
-  const eyeMat = neonMaterial(c.skin, 2.2);
-  const e1 = part(new THREE.SphereGeometry(0.055, 6, 5), eyeMat, 0.1, 1.5, 0.2);
-  const e2 = part(new THREE.SphereGeometry(0.055, 6, 5), eyeMat, -0.1, 1.5, 0.2);
-  const orb = part(new THREE.IcosahedronGeometry(0.16, 0), eyeMat, 0.44, 1.1, 0.1);
-  orb.userData.orb = true;
-  g.add(body, hood, e1, e2, orb);
-  g.userData.orb = orb;
-  g.userData.rim = body;
-  return g;
-}
-
-function buildMannequin(c) {
-  const g = new THREE.Group();
-  const plastic = surfaceMaterial('metal', { color: c.skin, roughness: 0.35, metalness: 0.1 });
-  const body = part(new THREE.CapsuleGeometry(0.26, 0.7, 4, 8), plastic, 0, 1.0, 0);
-  const head = part(new THREE.SphereGeometry(0.2, 8, 7), plastic, 0, 1.62, 0);
-  const armL = part(new THREE.CapsuleGeometry(0.07, 0.5, 3, 6), plastic, 0.3, 1.05, 0);
-  const armR = part(new THREE.CapsuleGeometry(0.07, 0.5, 3, 6), plastic, -0.3, 1.05, 0);
-  const legL = part(new THREE.CapsuleGeometry(0.09, 0.5, 3, 6), plastic, 0.12, 0.4, 0);
-  const legR = part(new THREE.CapsuleGeometry(0.09, 0.5, 3, 6), plastic, -0.12, 0.4, 0);
-  const eyeMat = neonMaterial(0xff3355, 2);
-  const e1 = part(new THREE.SphereGeometry(0.035, 5, 4), eyeMat, 0.07, 1.64, 0.18);
-  const e2 = part(new THREE.SphereGeometry(0.035, 5, 4), eyeMat, -0.07, 1.64, 0.18);
-  g.add(body, head, armL, armR, legL, legR, e1, e2);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.rim = body;
-  return g;
-}
-
-function buildDrone(c) {
-  const g = new THREE.Group();
-  const shell = surfaceMaterial('metal', { color: c.skin, metalness: 0.8, roughness: 0.3 });
-  const body = part(new THREE.IcosahedronGeometry(0.3, 1), shell, 0, 1.5, 0);
-  const eye = part(new THREE.SphereGeometry(0.12, 8, 7), neonMaterial(c.cloth, 2.4), 0, 1.5, 0.26);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.03, 4, 14), neonMaterial(c.cloth, 1.4));
-  ring.rotation.x = Math.PI / 2; ring.position.y = 1.5;
-  const legs = [];
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const leg = part(new THREE.CylinderGeometry(0.03, 0.02, 0.7, 4), shell, Math.cos(a) * 0.24, 1.15, Math.sin(a) * 0.24);
-    leg.rotation.z = Math.cos(a) * 0.3; leg.rotation.x = Math.sin(a) * 0.3;
-    legs.push(leg); g.add(leg);
-  }
-  g.add(body, eye, ring);
-  g.userData.ring = ring;
-  g.userData.rim = body;
-  g.userData.hover = true;
-  return g;
-}
-
-function buildSpore(c) {
-  const g = new THREE.Group();
-  const stalk = surfaceMaterial('rock', { color: c.skin, roughness: 1, override: { base: '#2a3a20', accent: '#4a6a38' } });
-  const body = part(new THREE.CylinderGeometry(0.16, 0.26, 1.0, 7), stalk, 0, 0.5, 0);
-  const cap = part(new THREE.SphereGeometry(0.42, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), neonMaterial(c.cloth, 0.9), 0, 1.0, 0);
-  const stalkTop = part(new THREE.CylinderGeometry(0.08, 0.08, 0.3, 6), stalk, 0, 1.2, 0);
-  g.add(body, cap, stalkTop);
-  g.userData.cap = cap;
-  g.userData.rim = body;
-  return g;
-}
-
-function buildBoss(c) {
-  const g = new THREE.Group();
-  const hide = surfaceMaterial('rock', { color: c.skin, roughness: 0.9, override: { base: '#4a2c52', accent: '#7a4a84' } });
-  // pale brass, deliberately a value step lighter than the hide: this is what
-  // catches the lamp light and separates the Warden from the dark behind it
-  const plate = surfaceMaterial('metal', { color: 0xd8c690, metalness: 0.25, roughness: 0.45 });
-  const dark = surfaceMaterial('metal', { color: 0x6a6470, metalness: 0.35, roughness: 0.5 });
-  const gold = neonMaterial(c.cloth ?? 0xffc040, 2.2);
-
-  // two legs with a gap between them: the outline reads at 20m where detail does not
-  for (const sgn of [-1, 1]) {
-    const thigh = part(new THREE.CylinderGeometry(0.3, 0.24, 1.1, 6), hide, sgn * 0.52, 0.95, 0);
-    const shin = part(new THREE.CylinderGeometry(0.22, 0.3, 0.9, 6), dark, sgn * 0.52, 0.45, 0);
-    const foot = part(new THREE.BoxGeometry(0.5, 0.22, 0.8), dark, sgn * 0.52, 0.12, 0.18);
-    g.add(thigh, shin, foot);
-  }
-
-  const hips = part(new THREE.BoxGeometry(1.5, 0.5, 0.9), hide, 0, 1.66, 0);
-  // hexagonal barrel, wide at the shoulders, so the torso is not a pill
-  const torso = part(new THREE.CylinderGeometry(0.95, 0.62, 1.7, 6), hide, 0, 2.55, 0);
-  torso.rotation.y = Math.PI / 6;
-  const chest = part(new THREE.BoxGeometry(1.05, 1.05, 0.22), plate, 0, 2.66, 0.76);
-  chest.rotation.x = -0.08;
-  const sigil = part(new THREE.OctahedronGeometry(0.16, 0), gold, 0, 2.66, 0.92);
-
-  // asymmetric shoulders: plain pad one side, big spiked guard the other
-  const padL = part(new THREE.BoxGeometry(0.55, 0.3, 0.8), dark, -1.0, 3.2, 0);
-  const padR = part(new THREE.BoxGeometry(0.8, 0.36, 0.98), plate, 1.06, 3.26, 0);
-  g.add(padL, padR);
-  for (let i = 0; i < 3; i++) {
-    const sp = part(new THREE.ConeGeometry(0.1, 0.52, 4), gold, 1.06 + (i - 1) * 0.24, 3.58, -0.22 + i * 0.22);
-    sp.rotation.z = -0.22 + (i - 1) * 0.18;
-    g.add(sp);
-  }
-
-  // arms hang outside the torso and swing from the shoulder, so they read as limbs
-  const armL = new THREE.Group();
-  armL.position.set(-1.0, 3.06, 0.02);
-  armL.rotation.z = 0.16;
-  armL.add(
-    part(new THREE.CapsuleGeometry(0.22, 0.6, 4, 7), hide, -0.16, -0.42, 0),
-    part(new THREE.CapsuleGeometry(0.18, 0.62, 4, 7), dark, -0.28, -1.12, 0.08),
-    part(new THREE.IcosahedronGeometry(0.27, 0), dark, -0.32, -1.62, 0.12),
-  );
-  const armR = new THREE.Group();
-  armR.position.set(1.0, 3.06, 0.02);
-  armR.rotation.z = -0.16;
-  armR.add(
-    part(new THREE.CapsuleGeometry(0.22, 0.6, 4, 7), hide, 0.16, -0.42, 0),
-    part(new THREE.CapsuleGeometry(0.18, 0.62, 4, 7), dark, 0.28, -1.12, 0.08),
-    part(new THREE.IcosahedronGeometry(0.27, 0), dark, 0.32, -1.62, 0.12),
-  );
-
-  // neck pinch, then a head that sits clear of the shoulder line
-  // the head is a value step lighter than the hide: at 20m the face has to
-  // separate from the torso or the whole thing is one silhouette
-  const hideLight = surfaceMaterial('rock', {
-    color: 0xe4dccc, roughness: 0.8,
-    override: { base: '#b8ae9c', accent: '#f0e8d6' },
-  });
-  const neck = part(new THREE.CylinderGeometry(0.24, 0.32, 0.42, 6), hideLight, 0, 3.5, 0);
-  const head = part(new THREE.IcosahedronGeometry(0.46, 1), hideLight, 0, 4.06, 0.06);
-  const jaw = part(new THREE.BoxGeometry(0.52, 0.26, 0.48), hide, 0, 3.84, 0.34);
-  // horns are lit, not just painted: two bright points flanking the crown are
-  // what make the top of the silhouette legible at 20m in fog
-  const hornMat = neonMaterial(0xffc040, 1.5);
-  const hornL = part(new THREE.ConeGeometry(0.17, 1.0, 5), hornMat, -0.52, 4.38, 0.02);
-  const hornR = part(new THREE.ConeGeometry(0.17, 1.0, 5), hornMat, 0.52, 4.38, 0.02);
-  hornL.rotation.z = 0.62; hornR.rotation.z = -0.62;
-  hornL.rotation.x = -0.2; hornR.rotation.x = -0.2;
-  const crown = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 5, 16), gold);
-  crown.rotation.x = Math.PI / 2;
-  crown.position.set(0, 4.62, 0.04);
-
-  // the second asymmetry: a chain and bell on one hip, swinging when it walks
-  const chain = new THREE.Group();
-  chain.position.set(-0.84, 1.78, 0.3);
-  chain.add(
-    part(new THREE.CylinderGeometry(0.045, 0.045, 0.75, 5), dark, 0, -0.38, 0),
-    part(new THREE.ConeGeometry(0.2, 0.34, 6), plate, 0, -0.88, 0),
-    part(new THREE.SphereGeometry(0.08, 6, 5), gold, 0, -1.02, 0),
-  );
-
-  g.add(hips, torso, chest, sigil, armL, armR, neck, head, jaw, hornL, hornR, crown, chain);
-  eyes(g, 0.19, 4.1, 0.5, c.cloth ?? 0xffc040, 3.2, 0.095);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.crown = crown;
-  g.userData.chain = chain;
-  g.userData.rim = torso;
-  return g;
-}
-
-/* --- the new residents ---------------------------------------------------- */
-
-/* A courier with no brakes: low, horned, hunched over burning jet fins. */
-function buildCharger(c) {
-  const g = new THREE.Group();
-  const hide = surfaceMaterial('rock', { color: c.skin, roughness: 0.85, override: { base: '#6a5232', accent: '#a07c42' } });
-  const plate = surfaceMaterial('metal', { color: c.cloth, metalness: 0.85, roughness: 0.3 });
-  const body = part(new THREE.CapsuleGeometry(0.3, 0.5, 4, 8), hide, 0, 1.0, -0.04);
-  body.rotation.x = 0.5;
-  const head = part(new THREE.ConeGeometry(0.26, 0.55, 6), hide, 0, 1.26, 0.4);
-  head.rotation.x = Math.PI / 2;
-  const hornL = part(new THREE.ConeGeometry(0.08, 0.42, 4), plate, 0.18, 1.36, 0.52);
-  const hornR = part(new THREE.ConeGeometry(0.08, 0.42, 4), plate, -0.18, 1.36, 0.52);
-  hornL.rotation.x = 1.9; hornR.rotation.x = 1.9;
-  const finMat = neonMaterial(0xff7a2a, 2.0);
-  const finL = part(new THREE.BoxGeometry(0.06, 0.26, 0.5), finMat, 0.25, 1.12, -0.36);
-  const finR = finL.clone();
-  finR.position.x = -0.25;
-  const legL = part(new THREE.CapsuleGeometry(0.07, 0.48, 3, 6), hide, 0.16, 0.4, 0.06);
-  const legR = part(new THREE.CapsuleGeometry(0.07, 0.48, 3, 6), hide, -0.16, 0.4, 0.06);
-  g.add(body, head, hornL, hornR, finL, finR, legL, legR);
-  eyes(g, 0.1, 1.3, 0.52, 0xffc040, 2.6, 0.052);
-  g.userData.arms = [legL, legR];
-  g.userData.head = head;
-  g.userData.fins = [finL, finR];
-  g.userData.rim = body;
-  return g;
-}
-
-/* Squat, patient, and holding a slab of company property in front of its face. */
-function buildShielder(c) {
-  const g = new THREE.Group();
-  const hide = surfaceMaterial('rock', { color: c.skin, roughness: 0.95, override: { base: '#3a4450', accent: '#6a7a88' } });
-  // low metalness: a metal slab with no environment map renders black, and the
-  // slab is the whole read on this mob
-  const steel = surfaceMaterial('metal', { color: c.cloth, metalness: 0.25, roughness: 0.55 });
-  const trimMat = neonMaterial(0x63d8ff, 2.0);
-  const body = part(new THREE.CapsuleGeometry(0.5, 0.5, 5, 10), hide, 0, 1.0, -0.06);
-  const head = part(new THREE.SphereGeometry(0.22, 8, 7), hide, 0, 1.84, 0.06);
-  const neck = part(new THREE.CylinderGeometry(0.12, 0.12, 0.3, 6), hide, 0, 1.58, 0.02);
-  const armL = part(new THREE.CapsuleGeometry(0.11, 0.5, 3, 6), hide, 0.48, 1.14, 0.24);
-  const armR = part(new THREE.CapsuleGeometry(0.11, 0.5, 3, 6), hide, -0.48, 1.14, 0.24);
-  armL.rotation.x = -0.9; armR.rotation.x = -0.9;
-  const tank = part(new THREE.CylinderGeometry(0.15, 0.15, 0.5, 6), steel, 0, 1.2, -0.44);
-  tank.rotation.x = 0.2;
-  const shield = part(new THREE.BoxGeometry(1.5, 1.5, 0.14), steel, 0, 0.95, 0.6);
-  const trimT = part(new THREE.BoxGeometry(1.56, 0.09, 0.18), trimMat, 0, 1.72, 0.61);
-  const trimB = part(new THREE.BoxGeometry(1.56, 0.09, 0.18), trimMat, 0, 0.22, 0.61);
-  const spike = part(new THREE.ConeGeometry(0.1, 0.3, 5), trimMat, 0, 0.95, 0.74);
-  spike.rotation.x = Math.PI / 2;
-  // a lit face for the slab: flashes when it eats a hit, so blocking reads
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0x2fb6e0, transparent: true, opacity: 0, depthWrite: false });
-  const glow = part(new THREE.PlaneGeometry(1.4, 1.4), glowMat, 0, 0.95, 0.7);
-  glow.userData.noTint = true;
-  g.add(body, head, neck, armL, armR, tank, shield, trimT, trimB, spike, glow);
-  eyes(g, 0.09, 1.86, 0.24, 0x63d8ff, 2.4, 0.048);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.rim = body;
-  g.userData.shield = shield;
-  g.userData.shieldGlow = glow;
-  return g;
-}
-
-/* Never closes. Levitates a hiring ring and puts more of you on the floor. */
-function buildSummoner(c) {
-  const g = new THREE.Group();
-  const robe = surfaceMaterial('wall', { color: c.cloth, roughness: 1, override: { base: '#2e3450', accent: '#4e5878', mortar: '#141828', rows: 5 } });
-  const gem = neonMaterial(c.skin, 2.2);
-  const body = part(new THREE.ConeGeometry(0.46, 1.7, 8), robe, 0, 0.85, 0);
-  const hood = part(new THREE.ConeGeometry(0.32, 0.55, 8), robe, 0, 1.85, 0);
-  const handL = part(new THREE.BoxGeometry(0.14, 0.14, 0.26), robe, 0.48, 1.22, 0.3);
-  const handR = part(new THREE.BoxGeometry(0.14, 0.14, 0.26), robe, -0.48, 1.22, 0.3);
-  // the ring hangs in front of the chest, not over the face: the face is the read
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.035, 4, 18), gem);
-  ring.position.set(0, 1.34, 0.36);
-  ring.rotation.x = 1.2;
-  const orb = part(new THREE.IcosahedronGeometry(0.13, 0), gem, 0, 1.34, 0.36);
-  g.add(body, hood, handL, handR, ring, orb);
-  eyes(g, 0.1, 1.74, 0.22, c.skin, 2.8, 0.055);
-  g.userData.orb = orb;
-  g.userData.summonRing = ring;
-  g.userData.summonOrb = orb;
-  g.userData.rim = body;
-  return g;
-}
-
-/* Bloated, filters everything through a funnel, and spits it back. */
-function buildSpitter(c) {
-  const g = new THREE.Group();
-  const hide = surfaceMaterial('rock', { color: c.skin, roughness: 0.95, override: { base: '#46583a', accent: '#7a9450' } });
-  const sac = surfaceMaterial('rock', {
-    color: c.cloth, roughness: 0.55, emissive: c.cloth, emissiveIntensity: 0.55,
-    override: { base: '#3a4a24', accent: '#6a8a3a' },
-  });
-  const body = part(new THREE.CapsuleGeometry(0.42, 0.5, 5, 9), hide, 0, 0.95, 0);
-  const head = part(new THREE.SphereGeometry(0.27, 8, 7), hide, 0, 1.5, 0.12);
-  const mouth = part(new THREE.ConeGeometry(0.22, 0.4, 7), hide, 0, 1.44, 0.44);
-  mouth.rotation.x = -Math.PI / 2;            // tip buried in the head, wide end forward
-  const sacM = part(new THREE.SphereGeometry(0.3, 8, 6), sac, 0, 1.12, -0.42);
-  const armL = part(new THREE.CapsuleGeometry(0.08, 0.34, 3, 6), hide, 0.44, 1.0, 0.1);
-  const armR = part(new THREE.CapsuleGeometry(0.08, 0.34, 3, 6), hide, -0.44, 1.0, 0.1);
-  const legL = part(new THREE.CapsuleGeometry(0.09, 0.3, 3, 6), hide, 0.16, 0.28, 0);
-  const legR = part(new THREE.CapsuleGeometry(0.09, 0.3, 3, 6), hide, -0.16, 0.28, 0);
-  g.add(body, head, mouth, sacM, armL, armR, legL, legR);
-  eyes(g, 0.1, 1.58, 0.3, 0x9bff5a, 2.4, 0.05);
-  g.userData.arms = [armL, armR];
-  g.userData.head = head;
-  g.userData.sac = sacM;
-  g.userData.rim = body;
-  return g;
-}
-
-/* Hooded, wide, and holding something heavy above your head for a while first. */
-function buildExecutioner(c) {
-  const g = new THREE.Group();
-  const hide = surfaceMaterial('rock', { color: c.skin, roughness: 0.9, override: { base: '#4a3c42', accent: '#7a6a72' } });
-  const steel = surfaceMaterial('metal', { color: c.cloth, metalness: 0.3, roughness: 0.5 });
-  const body = part(new THREE.CapsuleGeometry(0.5, 0.9, 5, 10), hide, 0, 1.4, 0);
-  const hood = part(new THREE.ConeGeometry(0.4, 0.7, 7), hide, 0, 2.5, 0);
-  const shoulderL = part(new THREE.BoxGeometry(0.42, 0.26, 0.52), steel, 0.58, 1.95, 0);
-  const shoulderR = part(new THREE.BoxGeometry(0.42, 0.26, 0.52), steel, -0.58, 1.95, 0);
-  const belt = part(new THREE.BoxGeometry(1.0, 0.16, 0.8), steel, 0, 1.06, 0);
-  const armL = part(new THREE.CapsuleGeometry(0.13, 0.66, 3, 6), hide, 0.58, 1.68, 0.12);
-  const armR = part(new THREE.CapsuleGeometry(0.13, 0.66, 3, 6), hide, -0.58, 1.68, 0.12);
-  // off to one side, so the raised axe is a shape next to the hood, not a halo
-  const pivot = new THREE.Group();
-  pivot.position.set(0.34, 1.9, 0.12);
-  const haft = part(new THREE.CylinderGeometry(0.07, 0.07, 1.6, 6), steel, 0, 0.8, 0);
-  const grip = part(new THREE.BoxGeometry(0.5, 0.16, 0.16), steel, 0, 0.06, 0);
-  const blade = part(new THREE.BoxGeometry(1.1, 0.55, 0.1), steel, 0, 1.5, 0.08);
-  const edge = part(new THREE.BoxGeometry(1.14, 0.1, 0.12), neonMaterial(0xff4a2a, 2.1), 0, 1.74, 0.1);
-  pivot.add(haft, grip, blade, edge);
-  pivot.rotation.x = -0.35;
-  g.add(body, hood, shoulderL, shoulderR, belt, armL, armR, pivot);
-  eyes(g, 0.13, 2.44, 0.32, 0xff4a2a, 2.8, 0.058);
-  g.userData.arms = [armL, armR];
-  g.userData.head = hood;
-  g.userData.pivot = pivot;
-  g.userData.rim = body;
-  return g;
-}
-
 /* ---------------------------------------------------------------- kinds */
 
 /* Every kind carries a `tell` colour: the windup ring and the "I am about to
@@ -427,7 +47,7 @@ export const MOB_KINDS = {
   squatter: {
     name: 'Squatter', hp: 26, speed: 3.0, damage: 7, radius: 0.5, xp: 9, credits: [2, 7],
     range: 2.0, attackCd: 1.15, windup: 0.35, aggro: 16, gore: 1.0,
-    build: buildGoblin, skin: 0x9ab47a, cloth: 0x4a4a54, voice: ['squatter'], tell: 0xffe04a,
+    build: buildSquatter, skin: 0x9ab47a, cloth: 0x4a4a54, voice: ['squatter'], tell: 0xffe04a,
     taunts: ['Mine now!', 'You came down here?', 'That is MY puddle.'],
   },
   rat: {
@@ -659,9 +279,11 @@ export class Mob {
       this.mesh.add(rim);
     }
 
-    // health bar sprite
+    // health bar sprite, parked just above whatever the model actually is
     this.hpBar = makeHpBar();
-    this.hpBar.position.y = (def.boss ? 5.6 : def.heavy ? 2.8 : 1.9);
+    const bounds = new THREE.Box3().setFromObject(this.mesh);
+    const top = Number.isFinite(bounds.max.y) ? bounds.max.y : 1.9;
+    this.hpBar.position.y = (def.boss ? Math.max(5.6, top + 0.6) : top + 0.42);
     if (def.boss) this.hpBar.scale.set(3.4, 0.34, 1);
     this.mesh.add(this.hpBar);
     scene.add(this.mesh);
@@ -1364,6 +986,12 @@ export class Mob {
         : this.state === 'attack' || this.state === 'slam' ? 1.2 : 0;
       ud.arms[0].rotation.x = Math.sin(this._animT) * (0.2 + moveFactor * 0.5) + swing;
       ud.arms[1].rotation.x = -Math.sin(this._animT) * (0.2 + moveFactor * 0.5) + swing;
+    }
+    if (ud.legs) {
+      // hip-only gait: enough to read as walking, and it costs no extra nodes
+      const sw = Math.sin(this._animT) * (0.1 + moveFactor * 0.5);
+      ud.legs[0].rotation.x = sw;
+      ud.legs[1].rotation.x = -sw;
     }
     if (ud.hover) {
       this.mesh.position.y = 0.55 + Math.sin(this._animT * 0.8) * 0.08;

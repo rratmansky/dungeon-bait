@@ -9,7 +9,8 @@ import * as THREE from 'three';
 import { CFG } from '../core/config.js';
 import { bus } from '../core/events.js';
 import { State, addHype, addCredits } from '../state.js';
-import { neonMaterial, surfaceMaterial } from '../render/materials.js';
+import { creatureMat, glowMat, hotMat } from '../render/creature.js';
+import { Rig, blob, capsule, cyl, cone, torus, lathe, plate, tube, sphere, limb, foot, eyes as eyePair, contactShadow } from './kit.js';
 import { waffleSays } from '../ui/narrator.js';
 
 const D = CFG.donut;
@@ -145,54 +146,144 @@ export class Donut {
   }
 
   build() {
-    const g = new THREE.Group();
-    const pivot = new THREE.Group();
-    const fur = surfaceMaterial('rock', { color: 0x8a6a48, roughness: 0.95, override: { base: '#6a4a30', accent: '#a8835a' } });
-    const cream = surfaceMaterial('rock', { color: 0xe8dcc8, roughness: 1, override: { base: '#c8bca8', accent: '#efe6d4' } });
-    // own the fur material: the hit flash writes emissive into it every hit
-    const furMat = fur.clone();
-    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.3, 4, 8), furMat);
-    body.rotation.x = Math.PI / 2;
-    body.position.set(0, 0.22, 0);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 9, 8), fur);
-    head.position.set(0, 0.34, 0.26);
-    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 6), cream);
-    muzzle.position.set(0, 0.31, 0.38);
-    const earGeo = new THREE.ConeGeometry(0.06, 0.11, 4);
-    const earL = new THREE.Mesh(earGeo, fur); earL.position.set(0.08, 0.46, 0.26);
-    const earR = new THREE.Mesh(earGeo, fur); earR.position.set(-0.08, 0.46, 0.26);
-    const eyeMat = neonMaterial(0x9bff5a, 2.2);
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 6, 5), eyeMat);
-    eyeL.position.set(0.06, 0.37, 0.38);
-    const eyeR = eyeL.clone(); eyeR.position.x = -0.06;
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.015, 0.42, 5), fur);
-    tail.position.set(0, 0.32, -0.28);
-    tail.rotation.x = 0.9;
-    const crown = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.018, 5, 12), neonMaterial(0xffc040, 2.2));
-    crown.rotation.x = Math.PI / 2;
-    crown.position.set(0, 0.46, 0.24);
-    const spark = new THREE.Mesh(new THREE.SphereGeometry(0.05, 6, 5), neonMaterial(0xffc040, 3));
-    spark.position.set(0, 0.5, 0.24);
+    const rig = new Rig();
 
-    // attitude aura: only visible when she is being magnificent
-    const glowMat = new THREE.MeshBasicMaterial({
+    /* A tortoiseshell Persian: cream base, orange patches, near-black patches,
+       and a flat face. The patches are separate flattened shells sitting a hair
+       proud of the body, which is how you get three coat colours out of one
+       mesh without painting a texture per cat. */
+    const cream = creatureMat('tortie', { color: 0xffffff });
+    const ginger = creatureMat('fur', { color: 0xc07a38 });
+    const soot = creatureMat('fur', { color: 0x4a3a30 });
+    const pink = creatureMat('hide', { color: 0xe8a0a8, roughness: 0.5 });
+    const eyeM = {
+      socket: creatureMat('fur', { color: 0x2a2018, roughness: 0.95 }),
+      iris: hotMat(0x9bff5a, { emissive: 0x9bff5a, intensity: 0.9, metalness: 0.2, roughness: 0.2 }),
+      pupil: hotMat(0x08080a, { emissive: 0x000000, intensity: 0, roughness: 0.1 }),
+      glint: glowMat(0xffffff, 1.4),
+    };
+    // the hit flash writes emissive into this one, so it must not be shared
+    const furMat = cream.clone();
+    furMat.userData.baseColor = new THREE.Color(0xffffff);
+
+    const pivot = rig.node('pivot', 'root', {});
+
+    /* ---- body: a fluffy loaf with a chest ruff ------------------------ */
+    rig.part('pivot', blob(0.115, { sx: 1.0, sy: 0.95, sz: 1.55 }), furMat, { pos: [0, 0.2, -0.02] });
+    rig.part('pivot', blob(0.1, { sx: 0.98, sy: 1.0, sz: 0.9 }), furMat, { pos: [0, 0.198, -0.13] });   // haunches
+    rig.part('pivot', blob(0.098, { sx: 0.95, sy: 0.95, sz: 0.8 }), furMat, { pos: [0, 0.215, 0.14] });   // chest
+    // ruff: fluff under the chin, not a tutu round the neck
+    rig.part('pivot', blob(0.085, { sx: 1.05, sy: 0.7, sz: 0.6 }), cream, { pos: [0, 0.2, 0.155] });
+
+    /* ---- legs: short, fluffy, mostly hidden by the coat ---------------- */
+    const legs = [];
+    for (const sgn of [1, -1]) {
+      const name = sgn > 0 ? 'legR' : 'legL';
+      rig.node(name, 'pivot', { pos: [sgn * 0.062, 0.17, 0.1] });
+      rig.part(name, limb({ len: 0.11, rTop: 0.034, rMid: 0.031, rBot: 0.021, belly: 0.35 }), cream, {});
+      // a soft paw: four toes, no claws (they are retracted, as is correct)
+      foot(rig, name, cream, {
+        pos: [0, -0.17, 0.004], len: 0.078, w: 0.036, toes: 4, toeR: 0.0085, bare: true,
+      });
+      legs.push(rig.nodes.get(name));
+    }
+    for (const sgn of [1, -1]) {
+      const name = sgn > 0 ? 'hockR' : 'hockL';
+      rig.node(name, 'pivot', { pos: [sgn * 0.065, 0.17, -0.14] });
+      // hind leg: haunch, hock, paw — a cat's back leg is not a straight stick
+      rig.part(name, limb({ len: 0.09, rTop: 0.045, rMid: 0.042, rBot: 0.026, belly: 0.45 }), cream, {});
+      rig.part(name, sphere(0.026, 9, 7), cream, { pos: [0, -0.092, 0.006] });
+      rig.part(name, limb({ len: 0.075, rTop: 0.024, rMid: 0.021, rBot: 0.015, belly: 0.3 }), cream,
+        { pos: [0, -0.095, 0.008], rot: [0.16, 0, 0] });
+      foot(rig, name, cream, {
+        pos: [0, -0.17, 0.01], len: 0.072, w: 0.034, toes: 4, toeR: 0.0085, bare: true,
+      });
+      legs.push(rig.nodes.get(name));
+    }
+
+    /* ---- head: flat-faced, big-eyed, small ears ------------------------ */
+    rig.node('head', 'pivot', { pos: [0, 0.3, 0.2] });
+    rig.part('head', blob(0.095, { sx: 1.05, sy: 0.95, sz: 0.95 }), cream, {});
+    rig.part('head', blob(0.058, { sx: 1.1, sy: 0.8, sz: 0.72 }), cream, { pos: [0, -0.038, 0.052] });     // muzzle
+    rig.part('head', blob(0.019, { sx: 1.25, sy: 0.8, sz: 0.5 }), pink, { pos: [0, -0.022, 0.095] });       // nose leather
+    rig.part('head', blob(0.052, { sx: 1.2, sy: 0.5, sz: 0.6 }), cream, { pos: [0, -0.062, 0.062] });     // chin
+    eyePair(rig, 'head', eyeM, { r: 0.017, x: 0.038, y: 0.016, z: 0.079, tilt: 0.16, socketScale: 1.15, slit: true });
+    // ears: small triangles with a pink inside
+    for (const sgn of [1, -1]) {
+      rig.part('head', lathe([[0.034, 0], [0.031, 0.026], [0.02, 0.048], [0.0008, 0.055]], 8), cream,
+        { pos: [sgn * 0.052, 0.055, -0.008], rot: [-0.12, sgn * 0.35, sgn * 0.26], scale: [1, 1, 0.5] });
+      rig.part('head', lathe([[0.017, 0], [0.015, 0.018], [0.0008, 0.032]], 8), pink,
+        { pos: [sgn * 0.054, 0.058, 0.006], rot: [-0.12, sgn * 0.35, sgn * 0.26], scale: [1, 1, 0.4] });
+    }
+    // whiskers
+    for (const sgn of [1, -1]) {
+      for (let i = 0; i < 3; i++) {
+        rig.part('head', cyl(0.0022, 0.0008, 0.1, 4), cream, {
+          pos: [sgn * 0.038, -0.03 + i * 0.01, 0.08],
+          rot: [0.35 - i * 0.1, sgn * 0.5, sgn * (0.8 + i * 0.12)],
+        });
+      }
+    }
+
+    /* ---- tail: a plume, built along -Z so rotation.x lifts it --------- */
+    rig.node('tail', 'pivot', { pos: [0, 0.21, -0.19] });
+    const pts = [[0, 0, 0], [0, 0.02, -0.07], [0.01, 0.075, -0.115], [0.02, 0.145, -0.115], [0.02, 0.195, -0.075]];
+    rig.part('tail', tube(pts, 0.03, 10, 7), cream, {});
+    // the plume: fluff along the whole length, darkest at the tip
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      rig.part('tail', blob(0.026 + t * 0.004, { sx: 1.05, sy: 1.7, sz: 0.95 }), i > 2 ? soot : cream, {
+        pos: [0.008 + t * 0.014, 0.07 + t * 0.13, -0.095 - t * 0.015],
+      });
+    }
+    rig.part('tail', blob(0.021, { sx: 1.0, sy: 1.7, sz: 1.0 }), soot, { pos: [0.022, 0.202, -0.078] });
+
+    /* ---- the regalia --------------------------------------------------- */
+    // collar + brass tag
+    rig.part('pivot', torus(0.072, 0.011, 5, 16), creatureMat('leather', { color: 0x6a2a34 }),
+      { pos: [0, 0.246, 0.13], rot: [0.65, 0, 0] });
+    rig.part('pivot', plate(0.032, 0.026, 0.008, 0.008), creatureMat('brass', { color: 0xd8b45a }),
+      { pos: [0, 0.2, 0.2], rot: [0.5, 0, 0] });
+    // crown on the head
+    rig.node('crown', 'head', { pos: [0, 0.079, 0.004], rot: [0.12, 0, 0] });
+    const gold = creatureMat('brass', { color: 0xe8c060 });
+    rig.part('crown', torus(0.043, 0.011, 6, 16), gold, { rot: [Math.PI / 2, 0, 0] });
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      rig.part('crown', cone(0.012, 0.03, 4), gold, { pos: [Math.cos(a) * 0.043, 0.019, Math.sin(a) * 0.043] });
+      rig.part('crown', sphere(0.006, 6, 5), gold, { pos: [Math.cos(a) * 0.043, 0.036, Math.sin(a) * 0.043] });
+    }
+
+    const built = rig.build();
+    const g = built.root;
+
+    // the spark hangs above her head; posture() writes its y every frame
+    const spark = new THREE.Mesh(sphere(0.022, 8, 6), glowMat(0xffc040, 3));
+    spark.position.set(0, 0.5, 0.24);
+    g.add(spark);
+
+    // attitude aura
+    const glowMat2 = new THREE.MeshBasicMaterial({
       color: 0xffc040, transparent: true, opacity: 0.16,
       depthWrite: false, blending: THREE.AdditiveBlending,
     });
-    const glow = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 7), glowMat);
+    const glow = new THREE.Mesh(sphere(0.4, 10, 8), glowMat2);
     glow.position.set(0, 0.28, 0);
     glow.visible = false;
+    g.add(glow);
 
-    pivot.add(body, head, muzzle, earL, earR, eyeL, eyeR, tail, crown, spark);
-    g.add(pivot, glow);
+    g.add(contactShadow(0.3, 0.5));
+
     g.userData.pivot = pivot;
-    g.userData.body = body;
+    g.userData.body = rig.nodes.get('pivot');
     g.userData.furMat = furMat;
-    g.userData.tail = tail;
-    g.userData.crown = crown;
+    g.userData.tail = rig.nodes.get('tail');
+    g.userData.crown = rig.nodes.get('crown');
+    g.userData.head = rig.nodes.get('head');
+    g.userData.legs = legs;
     g.userData.spark = spark;
     g.userData.glow = glow;
-    g.userData.glowMat = glowMat;
+    g.userData.glowMat = glowMat2;
     g.scale.setScalar(1.15);
     return g;
   }

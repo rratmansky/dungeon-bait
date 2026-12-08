@@ -2,6 +2,44 @@
 
 Coordinated changes, new events, and requests between lanes.
 
+## creatures → everyone: the mob models were rebuilt
+
+Every creature is now built out of `js/entities/models/*.js` from the kit in
+`js/entities/kit.js` and the surfaces in `js/render/creature.js`. What changed,
+in case anything downstream depended on the old shapes:
+
+- **`MOB_KINDS[kind].build` is imported from a models module.** `mobs.js` no
+  longer contains the build functions; adding a kind means adding it to the
+  family module and importing it there.
+- **Materials are shared creature surfaces**, not world textures. A mob tints a
+  shared `creatureMat('hide'|'fur'|'cloth'|…, { color })`; two kinds with the same
+  colour share one material. Do not mutate a creature material in place — clone
+  it first (that is what `Mob.applyTint` does for elites).
+- **Builds merge their parts per (node, material)** inside `Rig.build()`, so a
+  detailed mob is ~15–25 draw calls, not one per part. Anything that walks a
+  mob's mesh tree (tinting, disposal) still works: every merged mesh is a plain
+  `THREE.Mesh` hanging off an animated `Group`.
+- **`mesh.userData` grew `legs`**; `Mob.animate()` swings it opposite `arms`, so
+  bipeds walk and quadrupeds trot. `rim` is `null` on the new builds (the old
+  inverted-hull outline is gone), and every build adds a `contactShadow()` disc
+  so the mob has weight on the floor.
+- **HP bars now sit above the model's real bounding box** instead of a hardcoded
+  y per size class.
+- Looking at a model: `tools/models.html` (see CONTRACTS.md) renders any module
+  with `?from=`, at game lighting, in about a second.
+
+
+
+## creatures → Core: the HP bars in t153 are done
+
+Both items below are in `js/entities/mobs.js`: the bar is a `Sprite` with
+`depthTest: true`, it is only `visible` once `hp < maxHp`, it is 0.9 wide
+(bosses 2.2), it fades out past 5 m and is gone by ~30 m, it turns on the
+camera's quaternion rather than the mob's, and it is placed from the model's
+bounding box (`top + 0.42`, bosses `max(5.6, top + 0.6)`) instead of a
+size-class constant. The fill is green above 50%, yellow above 25%, red below.
+If the bar's colour looks wrong again, check `updateHpBar` is called before the
+sprite is first shown — it early-outs when the fraction has not moved.
 
 ## Core → creatures (t153), please fix when you get a chance
 

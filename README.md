@@ -150,7 +150,11 @@ js/main.js            bootstrap, main loop, state machine, wiring
 js/core/              config (all tunables), seeded rng, event bus, meta save
 js/state.js           the one mutable run state + mutators
 js/world/             floorgen (layouts), themes, collision, floorMesh (geometry)
-js/render/materials.js procedural canvas textures (no image files anywhere)
+js/render/materials.js world surface textures (no image files anywhere)
+js/render/creature.js  creature surfaces: fur/hide/scales/cloth/steel/brass/… with
+                       generated normal + roughness maps and a small env map
+js/entities/kit.js     creature geometry kit (Rig merge, primitives, eyes, hands)
+js/entities/models/    one module per family of creature builds
 js/entities/          player, mobs (+boss), donut (the cat)
 js/systems/           combat, director (hype/AI), loot, input, tutorial
 js/ui/                hud, narrator, screens, lootbox, bodega, floaters
@@ -159,6 +163,9 @@ js/fx/particles.js    blood, sparks, dust
 vendor/three/         three.js r170, MIT
 tools/serve.mjs       tiny static server
 tools/shot.sh         screenshot the running game (dev)
+tools/models.html     model studio: turntable bench for creatures, game lighting
+tools/model-shot.sh   screenshot a creature build (or an unwired models/*.js)
+tools/mob-shot.sh     spawn a row of mobs in-game and screenshot them
 ```
 
 Everything is ES modules. Change a number in `js/core/config.js` and reload.
