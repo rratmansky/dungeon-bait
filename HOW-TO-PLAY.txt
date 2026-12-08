@@ -17,6 +17,9 @@ HOW TO START
              open Terminal in this folder and run:  chmod +x Play.command )
   Windows:  double-click  Play.bat
             (If Windows SmartScreen warns you, click "More info" > "Run anyway".)
+            It uses Node.js if you have it, otherwise Python 3. If neither is
+            installed it tells you where to get them - the game needs one of
+            them to serve its files, but nothing else.
   Linux:    run  ./Play.command
 
 A small window opens (that is the local web server) and the game opens in
@@ -26,6 +29,14 @@ No internet connection is needed. Do NOT open index.html by double-clicking it -
 browsers block the game's scripts that way.
 
 Works best in Chrome, Edge or Firefox on a computer with a GPU.
+
+IF THE PAGE IS BLANK OR SAYS "Expected a JavaScript module script"
+-------------------------------------------------------------------
+That is the local server sending .js with the wrong content type, which
+only happens on Windows and only with the Python fallback (Python reads
+file types from the registry; some programs have broken .js there).
+Install Node.js from https://nodejs.org/ and run Play.bat again - it will
+use Node instead, which sets the type itself.
 
 CONTROLS
 --------
