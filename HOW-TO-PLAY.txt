@@ -1,0 +1,56 @@
+DUNGEON BAIT
+============
+
+A first-person dungeon crawler that is also a televised bloodsport.
+Nine floors. One cat. Four hundred billion viewers.
+
+HOW TO START
+------------
+  Mac:      double-click  Play.command
+            (First time only: if macOS says it "cannot be opened", right-click
+             Play.command > Open > Open. If it says it is not executable:
+             open Terminal in this folder and run:  chmod +x Play.command )
+  Windows:  double-click  Play.bat
+            (If Windows SmartScreen warns you, click "More info" > "Run anyway".)
+  Linux:    run  ./Play.command
+
+A small window opens (that is the local web server) and the game opens in
+your browser. Keep that window open while you play; close it when you are done.
+
+No internet connection is needed. Do NOT open index.html by double-clicking it -
+browsers block the game's scripts that way.
+
+Works best in Chrome, Edge or Firefox on a computer with a GPU.
+
+CONTROLS
+--------
+  W A S D   move                     Mouse   look (click the game to capture)
+  Shift     sprint (uses stamina)    Space   dodge roll - briefly invulnerable
+  LMB       swing what you hold      RMB     cast a spell (uses mana)
+  E         open a box / sign a contract / descend the stairs
+  Q         cycle Waffle's order: HUNT, GUARD, SWIPE
+  T         feed Waffle a Treat      G       WORK THE CROWD
+  F         unleash CARNAGE when the meter is full
+  Tab       map                      Esc     pause and settings
+
+THE POINT
+---------
+  - Find the stairwell before the COLLAPSE clock hits zero. When it does, the
+    floor starts getting eaten from the outside in.
+  - The floor WARDEN guards the stairs. The stairs stay sealed until it dies.
+  - Between floors there is a bodega. Spend credits. Then descend again.
+  - Dying ends the run. You keep FAME. Fame is your record.
+
+TIPS
+----
+  - Hype is both your pay and your danger dial. Playing safe starves you and
+    eventually brings the Asset Recovery team. Playing loud brings company.
+  - G (WORK THE CROWD) spikes hype and spawns something that wants to meet you.
+  - The cat is not decoration. Feed her, and give her orders. If she sulks,
+    she simply will not work.
+  - Space is invulnerability. Use it on the wind-up, not after the hit.
+  - Selling out a loot box gives you a better item and a worse life.
+  - Once per run you can PETITION THE AI with banked Fame to be revived.
+  - Stand still too long and someone is sent to find you.
+
+three.js (MIT licence) is bundled in vendor/three.

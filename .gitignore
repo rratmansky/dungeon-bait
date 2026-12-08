@@ -1,0 +1,11 @@
+# build output
+dungeon-bait.zip
+*.zip
+
+# OS noise
+.DS_Store
+._*
+
+# dev tooling
+.playwright-cli/
+node_modules/
