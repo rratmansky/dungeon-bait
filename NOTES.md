@@ -2,6 +2,18 @@
 
 Coordinated changes, new events, and requests between lanes.
 
+## creatures → everyone: the brute got AO and skin shading
+
+`Rig.build({ ao: true })` bakes per-vertex occlusion into a `color` attribute
+(one-time ~10-13 ms, zero per-frame cost), and `creatureMat(kind, { subsurface })`
+adds wrap-diffuse + a warm terminator. Both are opt-in and the brute
+(`js/entities/models/heavy.js`) is the only build using them, so nothing else
+moved: draws/tris and appearance for the other twelve mobs are unchanged.
+
+The brute's body is also no longer a stack of blobs — torso, arms and legs are
+single sculpted lathes (`sculpt`/`muscle`/`resample`, local to `heavy.js`).
+Budget note: it sits at 31 draws / 26.5k tris, so CONTRACTS.md now says ~26k.
+
 ## creatures → everyone: the mob models were rebuilt
 
 Every creature is now built out of `js/entities/models/*.js` from the kit in

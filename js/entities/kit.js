@@ -254,8 +254,12 @@ export class Rig {
   }
 
   /* Merge every bucket into one mesh per (node, material) and hang it on the
-     node. Returns the root group. */
-  build() {
+     node. Returns the root group.
+
+     With `{ ao: true }` the merged vertices also get baked ambient occlusion in
+     their vertex colours — see bakeAO below for why, and why it is measured in
+     root space. Everything else about the build is identical either way. */
+  build(opts = {}) {
     const meshes = [];
     for (const b of this.buckets.values()) {
       if (!b.geos.length) continue;
@@ -270,7 +274,225 @@ export class Rig {
       meshes.push(mesh);
     }
     this.buckets.clear();
+    if (opts.ao) bakeAO(this.root, meshes, opts.aoRadius);
     return { root: this.root, nodes: this.nodes, meshes };
+  }
+}
+
+/* ------------------------------------------------------- baked vertex AO */
+
+/* Parts merge into one solid mesh per (node, material), which is what keeps the
+   draw calls down — but a merged mesh self-intersects, and intersecting shells
+   cast no shadow on each other. So the armpit, the gap between two fingers,
+   the underside of the jaw and the fold where a leg meets the torso all come
+   out evenly lit, and the creature reads as assembled blobs rather than one
+   body. This bakes that missing darkening into vertex colours instead, which
+   costs nothing per frame.
+
+   The pass runs in root space: every part was baked in its own node's local
+   space, so a shoulder and a rib only share a frame once both are brought up to
+   the rig root, and occlusion between parts on different nodes is exactly what
+   we are after.
+
+   Point sampling, not analytic form factors: throw every vertex into a uniform
+   grid and let each one sum the neighbours on its own normal side. Coarse
+   enough to be free, and at the size of the falloff nobody can tell. */
+const AO_RADIUS = 0.12;       /* metres of falloff: a hand's width */
+const AO_NORM = 1.25;          /* neighbour weight that reads as a deep crevice */
+const AO_DARK = 0.62;         /* and the floor it may never go below */
+const AO_MAX_NEIGHBOURS = 64; /* contributions that count, per vertex */
+const AO_MAX_TESTS = 192;     /* candidates looked at, per vertex */
+
+/* The 27 cells round a vertex, nearest first. A capped scan truncates by cell
+   rather than by the order vertices happen to sit in the array, so the ones it
+   drops are the far ones, whose falloff weight is the smallest anyway. */
+const AO_CELLS = [];
+for (let dz = -1; dz <= 1; dz++) {
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) AO_CELLS.push([dx, dy, dz, Math.abs(dx) + Math.abs(dy) + Math.abs(dz)]);
+  }
+}
+AO_CELLS.sort((a, b) => a[3] - b[3]);
+
+/* Clones of the shared creature materials, one per base material. creatureMat()
+   caches and shares its materials across every mob, so turning vertexColors on
+   an original would render every creature whose geometry has no colour
+   attribute solid black — WebGL fills a missing attribute with 0,0,0. The
+   clones are shared by every AO rig and never disposed. */
+const aoMats = new Map();
+const _v = new THREE.Vector3();
+
+function aoMaterial(base) {
+  let m = aoMats.get(base.uuid);
+  if (!m) {
+    m = base.clone();
+    m.vertexColors = true;
+    aoMats.set(base.uuid, m);
+  }
+  return m;
+}
+
+function bakeAO(root, meshes, radius) {
+  if (!meshes.length) return;
+  const R = radius > 0 ? radius : AO_RADIUS;
+  const R2 = R * R;
+  const cell = R;
+  root.updateMatrixWorld(true);
+
+  const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const rel = new THREE.Matrix4();
+  const nm = new THREE.Matrix3();
+
+  let total = 0;
+  for (const mesh of meshes) total += mesh.geometry.attributes.position.count;
+
+  /* One soup of every vertex of the creature, in root space, so the neighbour
+     search never has to think about nodes again. */
+  const GP = new Float32Array(total * 3);
+  const GN = new Float32Array(total * 3);
+  const parts = [];
+  let at = 0;
+  for (const mesh of meshes) {
+    const geo = mesh.geometry;
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    const P = geo.attributes.position, Nn = geo.attributes.normal;
+    const n = P.count;
+    rel.multiplyMatrices(toRoot, mesh.parent.matrixWorld);
+    nm.getNormalMatrix(rel);
+    for (let i = 0; i < n; i++) {
+      const j = (at + i) * 3;
+      _v.fromBufferAttribute(P, i).applyMatrix4(rel);
+      GP[j] = _v.x; GP[j + 1] = _v.y; GP[j + 2] = _v.z;
+      _v.fromBufferAttribute(Nn, i).applyMatrix3(nm).normalize();
+      GN[j] = _v.x; GN[j + 1] = _v.y; GN[j + 2] = _v.z;
+    }
+    parts.push({ mesh, start: at, count: n });
+    at += n;
+  }
+
+  /* The soup is non-indexed, so every shared position is listed once per
+     triangle that touches it — six times over on a typical patch. A corner and
+     its copies carry the same position and normal, so they have to come out the
+     same colour anyway; collapsing them by a hash of the quantised position
+     costs one map lookup per vertex and removes most of the work below. */
+  const uniq = new Int32Array(total);
+  const UP = new Float32Array(total * 3);
+  const UN = new Float32Array(total * 3);
+  const hashed = new Map();
+  let count = 0;
+  for (let v = 0; v < total; v++) {
+    const j = v * 3;
+    const x = GP[j], y = GP[j + 1], z = GP[j + 2];
+    const h = (Math.imul(Math.round(x * 4096), 73856093)
+      ^ Math.imul(Math.round(y * 4096), 19349663)
+      ^ Math.imul(Math.round(z * 4096), 83492791)) >>> 0;
+    let bucket = hashed.get(h);
+    if (!bucket) { bucket = []; hashed.set(h, bucket); }
+    let id = -1;
+    for (let i = 0; i < bucket.length; i++) {
+      const u = bucket[i] * 3;
+      if (Math.abs(UP[u] - x) > 1e-6 || Math.abs(UP[u + 1] - y) > 1e-6
+        || Math.abs(UP[u + 2] - z) > 1e-6) continue;
+      if (UN[u] * GN[j] + UN[u + 1] * GN[j + 1] + UN[u + 2] * GN[j + 2] < 0.999) continue;
+      id = bucket[i];
+      break;
+    }
+    if (id < 0) {
+      id = count++;
+      bucket.push(id);
+      const d = id * 3;
+      UP[d] = x; UP[d + 1] = y; UP[d + 2] = z;
+      UN[d] = GN[j]; UN[d + 1] = GN[j + 1]; UN[d + 2] = GN[j + 2];
+    }
+    uniq[v] = id;
+  }
+
+  /* A dense uniform grid over the creature's own bounds, one cell per radius:
+     a cell lookup is arithmetic here where a hash map would be most of the
+     cost at this vertex count. The cells are counting-sorted into flat arrays,
+     so the scan walks vertices in memory order.
+
+     Self-intersections are the whole point — nothing is rejected for sharing a
+     cell or a triangle, because two shells meeting is exactly the crevice we
+     want dark. */
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let v = 0; v < count; v++) {
+    const j = v * 3;
+    const x = UP[j], y = UP[j + 1], z = UP[j + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  const ox = minX - R, oy = minY - R, oz = minZ - R;
+  const gx = Math.ceil((maxX - minX) / cell) + 3;
+  const gy = Math.ceil((maxY - minY) / cell) + 3;
+  const gz = Math.ceil((maxZ - minZ) / cell) + 3;
+  const starts = new Int32Array(gx * gy * gz + 1);
+  const cellOf = (i) => Math.floor((UP[i * 3] - ox) / cell)
+    + gx * (Math.floor((UP[i * 3 + 1] - oy) / cell) + gy * Math.floor((UP[i * 3 + 2] - oz) / cell));
+
+  for (let v = 0; v < count; v++) starts[cellOf(v) + 1]++;
+  for (let c = 0; c < starts.length - 1; c++) starts[c + 1] += starts[c];
+  const order = new Int32Array(count);
+  const cursor = starts.slice(0, starts.length - 1);
+  for (let v = 0; v < count; v++) order[cursor[cellOf(v)]++] = v;
+
+  /* For every vertex: sum the neighbours inside the radius that sit on its own
+     normal side, weight each by how squarely it faces and how close it is, and
+     turn that sum into a brightness. Saturating early keeps the dense interior
+     seams — where most of the work is — from being paid for in full. */
+  const ao = new Float32Array(count);
+  for (let v = 0; v < count; v++) {
+    const j = v * 3;
+    const px = UP[j], py = UP[j + 1], pz = UP[j + 2];
+    const nx = UN[j], ny = UN[j + 1], nz = UN[j + 2];
+    const cx = Math.floor((px - ox) / cell);
+    const cy = Math.floor((py - oy) / cell);
+    const cz = Math.floor((pz - oz) / cell);
+    let occ = 0, seen = 0, tests = 0;
+    scan:
+    for (let o = 0; o < AO_CELLS.length; o++) {
+      const cx2 = cx + AO_CELLS[o][0], cy2 = cy + AO_CELLS[o][1], cz2 = cz + AO_CELLS[o][2];
+      if (cx2 < 0 || cx2 >= gx || cy2 < 0 || cy2 >= gy || cz2 < 0 || cz2 >= gz) continue;
+      const c = cx2 + gx * (cy2 + gy * cz2);
+      const end = starts[c + 1];
+      for (let s = starts[c]; s < end; s++, tests++) {
+        const u3 = order[s] * 3;
+        const ex = UP[u3] - px, ey = UP[u3 + 1] - py, ez = UP[u3 + 2] - pz;
+        const d2 = ex * ex + ey * ey + ez * ez;
+        if (d2 >= R2 || d2 < 1e-10) continue;
+        /* Both half-spaces, before the square root is paid for: the
+           neighbour has to be in front of this vertex's tangent plane and
+           it has to be facing back at it. The second test is what tells a
+           fold from a bulge — without it a convex limb dims by an even
+           amount all the way round and the crevices never stand out. */
+        const facing = ex * nx + ey * ny + ez * nz;
+        if (facing <= 0) continue;
+        const back = -(ex * UN[u3] + ey * UN[u3 + 1] + ez * UN[u3 + 2]);
+        if (back <= 0) continue;
+        const d = Math.sqrt(d2);
+        const f = 1 - d / R;
+        occ += (facing / d) * (back / d) * f * f;
+        if (++seen >= AO_MAX_NEIGHBOURS || occ >= AO_NORM || tests >= AO_MAX_TESTS) break scan;
+      }
+      if (tests >= AO_MAX_TESTS) break;
+    }
+    ao[v] = 1 - AO_DARK * Math.min(1, occ / AO_NORM);
+  }
+
+  /* Write the scalar back as grey and swap in the vertex-colour clone. Every
+     mesh of an AO build gets a colour attribute, single-part buckets included,
+     because the material that wants it is shared. */
+  for (const p of parts) {
+    const col = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const c = ao[uniq[p.start + i]];
+      const j = i * 3;
+      col[j] = c; col[j + 1] = c; col[j + 2] = c;
+    }
+    p.mesh.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    p.mesh.material = aoMaterial(p.mesh.material);
   }
 }
 

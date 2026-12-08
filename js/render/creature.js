@@ -680,6 +680,77 @@ const MATERIAL_TABLE = {
   tortie:  { gen: tortieGen,  roughness: 0.9, metalness: 0.0, env: 0.16, normal: 0.4 },
 };
 
+/* Skin that light goes into. A plain Lambert terminator reads as a dead, hard
+   edge on flesh, and nothing tells you a wrist or an ear is thin. Only three
+   numbers, so it stays cheap: `strength` gates both effects, `color` is the
+   terminator/glow tint, `thickness` is how much light comes back out the far
+   side of a thin part when a lamp is behind it.
+
+   Patched onto MeshStandardMaterial through onBeforeCompile rather than built as
+   a ShaderMaterial: the mobs have to keep shadow, fog and tone mapping.
+
+   The per-light diffuse sum lives inside lights_physical_pars_fragment, not in
+   the standard fragment shader, so that chunk is inlined with the edit already
+   spliced in — a plain string replace on the shader would never match it. Built
+   once: every skin material wants exactly this source, so they share a program. */
+const SS_MARK = 'cm_subsurface';
+const SS_ANCHOR = '\treflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );\n\treflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );';
+const SS_PATCHED = `\treflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );
+\t// ${SS_MARK} begin - delete this block for plain skin.
+\t// The specular above keeps the plain N.L, so wrapping adds no rim highlight.
+\tfloat cmNdotL = dot( geometryNormal, directLight.direction );
+\t// Wrap only around the terminator. Wrapping the whole range lifts the mid
+\t// tones too and the body turns into a flat, washed-out blob.
+\tfloat cmW = cmWrap * pow2( saturate( 1.0 - abs( cmNdotL ) * 1.3 ) );
+\tfloat cmWrapNL = saturate( ( cmNdotL + cmW ) / ( 1.0 + cmW ) );
+\t// the tint sits on the terminator and is gone by 45 deg, so lit flesh keeps its colour
+\tvec3 cmWarm = mix( cmTint, vec3( 1.0 ), saturate( cmNdotL * 2.2 ) );
+\t// light arriving from behind the mob, seen through a thin part of it
+\tfloat cmBack = pow( saturate( dot( geometryViewDir, - directLight.direction ) ), 3.0 ) * cmThickness;
+\treflectedLight.directDiffuse += ( cmWrapNL + cmBack ) * directLight.color * BRDF_Lambert( material.diffuseColor * cmWarm );
+\t// ${SS_MARK} end`;
+
+let ssChunk = null;
+function patchedPhysicalChunk() {
+  if (!ssChunk) ssChunk = THREE.ShaderChunk.lights_physical_pars_fragment.replace(SS_ANCHOR, SS_PATCHED);
+  return ssChunk;
+}
+
+function applySubsurface(m, { strength, color, thickness }) {
+  const uniforms = {
+    cmWrap: { value: 0.5 * strength },
+    cmThickness: { value: thickness * strength },
+    // strength fades the tint out as well, so 0 is exactly plain skin
+    cmTint: { value: new THREE.Color(color).lerp(new THREE.Color(1, 1, 1), 1 - strength) },
+  };
+  m.userData.subsurface = { strength, color, thickness, uniforms };
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <common>',
+      `#include <common>
+// ${SS_MARK}: uniforms for the wrap-diffuse patch below.
+uniform float cmWrap;
+uniform float cmThickness;
+uniform vec3 cmTint;`,
+    );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_physical_pars_fragment>',
+      patchedPhysicalChunk(),
+    );
+  };
+  /* The AO bake in kit.js clones every creature material so it can add vertex
+     colours, and Material.copy() drops onBeforeCompile — the shipped mob would
+     then render as plain skin while the bench material looked right. Re-patch
+     the clone, with uniforms of its own so it can be tuned separately. */
+  const clone = m.clone.bind(m);
+  m.clone = () => {
+    const c = clone();
+    applySubsurface(c, { strength, color, thickness });
+    return c;
+  };
+}
+
 /* One material per (kind, colour, finish override). `color` multiplies the
    albedo, which is how a single hide texture serves a green goblin and a red
    brute without a second texture. */
@@ -692,9 +763,16 @@ export function creatureMat(kind, {
   emissiveIntensity = 1,
   tint = null,
   side = THREE.FrontSide,
+  subsurface = null,
 } = {}) {
   const def = MATERIAL_TABLE[kind] || MATERIAL_TABLE.hide;
-  const key = `cm:${kind}:${color}:${roughness}:${metalness}:${normalScale}:${emissive}:${emissiveIntensity}:${JSON.stringify(tint)}:${side}`;
+  const ss = subsurface && {
+    strength: Math.min(Math.max(subsurface.strength ?? 0.6, 0), 1),
+    color: subsurface.color ?? 0xff6a3c,
+    thickness: Math.min(Math.max(subsurface.thickness ?? 0.35, 0), 1),
+  };
+  const ssKey = ss ? `${ss.strength}:${ss.color}:${ss.thickness}` : '0';
+  const key = `cm:${kind}:${color}:${roughness}:${metalness}:${normalScale}:${emissive}:${emissiveIntensity}:${JSON.stringify(tint)}:${side}:ss${ssKey}`;
   if (cache.has(key)) return cache.get(key);
 
   /* The maps depend only on the kind (and the optional tint), never on the
@@ -729,6 +807,7 @@ export function creatureMat(kind, {
   m.envMapIntensity = def.env;
   m.userData.baseColor = new THREE.Color(color);
   m.userData.kind = kind;
+  if (ss) applySubsurface(m, ss);
   cache.set(key, m);
   return m;
 }

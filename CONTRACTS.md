@@ -169,7 +169,7 @@ drives (do not rename these keys):
 Every build is authored facing **+Z** with feet at **y = 0**, uses `Rig` nodes so
 parts merge into a handful of draw calls, tints the shared `creatureMat()` textures
 with `color` rather than shipping its own, and adds `contactShadow()` so the mob
-has weight on the floor. Budget: under ~30 draw calls and ~22k triangles (one draw
+has weight on the floor. Budget: under ~30 draw calls and ~26k triangles (one draw
 per animated node per material; the old 20/15k target was set before limbs were
 built from real anatomy).
 
@@ -189,6 +189,27 @@ hand(rig, node, mat, { pos, rot, scale, spread, curl, digits, len, r, thumb, cla
 The reference build is `js/entities/models/scavenger.js` (squatter + rat): limb
 profiles, four-fingered hands with claws, four-toed feet. The bar for a new build
 is that at 2 m you can count the fingers and toes.
+
+Two optional upgrades, both off by default so un-tuned builds are unaffected:
+
+```js
+rig.build({ ao: true, aoRadius: 0.12 })
+//  Bakes per-vertex ambient occlusion into a `color` attribute (crevices, armpits,
+//  between fingers darken; bulges stay). Costs ~10-13 ms once, at spawn, and
+//  nothing per frame. Writes the colour onto a CLONE of each material, so the
+//  shared creatureMat() cache is never mutated.
+
+creatureMat('hide', { ..., subsurface: { strength: 0.6, color: 0xff6a3c, thickness: 0.35 } })
+//  Wrap-diffuse + a warm terminator tint + back-light translucency, patched into
+//  MeshStandardMaterial via onBeforeCompile. No textures, no per-frame JS.
+//  `strength: 0` is plain skin. Keep it subtle on large masses or the form washes out.
+```
+
+`js/entities/models/heavy.js` is the sculpted reference: `sculpt(geo, field)`,
+`bump`/`muscle`/`fields` falloff helpers and `resample(profile, step)` replace
+stacked primitives with one continuous surface whose anatomy is displaced along
+its own normals before `rig.part()` (which un-indexes). Sculpt on indexed
+geometry — `part()` has already flattened it, and there is nothing left to weld.
 
 ## Rules
 

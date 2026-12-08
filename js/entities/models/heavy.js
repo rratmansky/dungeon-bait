@@ -84,6 +84,169 @@ function panel(rTop, rBot, h, halfArc, segs = 16) {
   return new THREE.CylinderGeometry(rTop, rBot, h, segs, 1, true, -halfArc, halfArc * 2);
 }
 
+/* ---------------------------------------------------------------- sculpt --
+   Anatomy belongs in the surface, not in blobs stuck onto it. `sculpt` moves
+   every vertex of a geometry along its own normal by a field function, so a
+   chest can have pectorals and a sternum groove and still be one continuous
+   skin. It has to run on an INDEXED geometry (Rig.part makes its copy
+   non-indexed), otherwise recomputing normals gives flat shading. */
+function sculpt(geo, field) {
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nrm, i).normalize();
+    const d = field(v, n);
+    if (d) {
+      pos.setXYZ(i, v.x + n.x * d, v.y + n.y * d, v.z + n.z * d);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/* A soft bump of height `amp` and radius `rad`, centred at `c`. The falloff is
+   a smoothstep, so the surface leaves and rejoins the base shape without a
+   crease. Negative amplitudes make hollows: that is the sternum, the navel,
+   the gutter between two muscles. */
+function bump(c, rad, amp) {
+  return (v) => {
+    const d = Math.hypot(v.x - c[0], v.y - c[1], v.z - c[2]);
+    if (d >= rad) return 0;
+    const t = 1 - d / rad;
+    return amp * t * t * (3 - 2 * t);
+  };
+}
+
+
+/* A lathe is only as smooth as its profile is dense, and a sculpted surface
+   needs vertices to push around: resample a hand-written profile to a fixed
+   step so the bumps land on geometry instead of falling between rings. */
+function resample(profile, step) {
+  const out = [profile[0]];
+  for (let i = 1; i < profile.length; i++) {
+    const [r0, y0] = profile[i - 1];
+    const [r1, y1] = profile[i];
+    const n = Math.max(1, Math.ceil(Math.abs(y1 - y0) / step));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      out.push([r0 + (r1 - r0) * t, y0 + (y1 - y0) * t]);
+    }
+  }
+  return out;
+}
+
+/* Sum any number of fields into one. */
+const fields = (...fs) => (v, n) => {
+  let d = 0;
+  for (const f of fs) d += f(v, n);
+  return d;
+};
+
+/* A muscle is an ellipsoid of influence: same smoothstep, but distance is
+   measured in a squashed space, so a pec can be wide and flat while a calf is
+   tall and narrow. */
+function muscle(c, rad, amp) {
+  // rad = [rx, ry, rz]
+  return (v) => {
+    const dx = (v.x - c[0]) / rad[0];
+    const dy = (v.y - c[1]) / rad[1];
+    const dz = (v.z - c[2]) / rad[2];
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (d >= 1) return 0;
+    const t = 1 - d;
+    return amp * t * t * (3 - 2 * t);
+  };
+}
+
+/* The brute's arm, shoulder to wrist, as one profile. y runs 0 (shoulder joint)
+   down to -1.05 (wrist). Radii are the anatomy: deltoid cap, bicep belly,
+   a narrow elbow, a forearm swell, a hard taper to the wrist. */
+const ARM_PROFILE = [
+  [0.0008, 0.175], [0.150, 0.150], [0.203, 0.090], [0.222, 0.005],
+  [0.200, -0.115], [0.186, -0.180], [0.176, -0.250], [0.162, -0.330],
+  [0.150, -0.420], [0.143, -0.500], [0.149, -0.565], [0.152, -0.615],
+  [0.148, -0.680], [0.138, -0.760], [0.122, -0.850], [0.104, -0.930],
+  [0.090, -0.995], [0.086, -1.030], [0.0008, -1.048],
+];
+
+/* The arm's muscle, sculpted into the same surface as its silhouette. The
+   elbow gutter is a hollow, so the arm creases on the inside the way an arm
+   does instead of turning like a pipe. */
+const ARM_ANATOMY = fields(
+  muscle([0, -0.235, 0.120], [0.125, 0.195, 0.135], 0.058),   // bicep
+  muscle([0, -0.300, -0.125], [0.115, 0.230, 0.125], 0.050),  // triceps
+  bump([0, -0.585, 0.140], 0.080, -0.020),
+  muscle([0, -0.040, 0.105], [0.150, 0.135, 0.150], 0.030),   // deltoid
+  muscle([0, -0.780, 0.075], [0.090, 0.210, 0.085], 0.036),   // forearm mass
+  bump([0, -0.930, -0.055], 0.060, -0.010),                   // wrist hollow
+);
+
+/* The brute's leg, hip to ankle: 0 down to -0.80. */
+const LEG_PROFILE = [
+  [0.0008, 0.045], [0.150, 0.030], [0.196, -0.020], [0.202, -0.090],
+  [0.194, -0.160], [0.180, -0.235], [0.166, -0.300], [0.157, -0.350],
+  [0.160, -0.385], [0.158, -0.425], [0.166, -0.480], [0.160, -0.545],
+  [0.140, -0.615], [0.116, -0.685], [0.098, -0.740], [0.093, -0.775],
+  [0.0008, -0.795],
+];
+
+const LEG_ANATOMY = fields(
+  muscle([0, -0.170, 0.140], [0.140, 0.210, 0.115], 0.062),   // quadriceps
+  muscle([0, -0.375, 0.150], [0.088, 0.085, 0.075], 0.036),   // patella
+  muscle([0.062, -0.520, -0.130], [0.075, 0.145, 0.085], 0.050),   // calf, lateral
+  muscle([-0.062, -0.520, -0.130], [0.075, 0.145, 0.085], 0.050),  // calf, medial
+  muscle([0, -0.620, 0.115], [0.050, 0.155, 0.052], 0.024),   // shin bone
+  bump([0, -0.700, -0.110], 0.055, -0.014),                   // achilles gutter
+);
+
+/* The brute's trunk, crotch to neck, in one profile (y is absolute here). The
+   width comes from the part's scale, the muscle from the sculpt fields below. */
+const TORSO_PROFILE = [
+  [0.0008, 0.84], [0.165, 0.86], [0.245, 0.92], [0.300, 1.00],
+  [0.330, 1.10], [0.352, 1.22], [0.362, 1.34], [0.360, 1.46],
+  [0.352, 1.58], [0.344, 1.68], [0.338, 1.78], [0.330, 1.86],
+  [0.300, 1.94], [0.250, 2.00], [0.205, 2.06], [0.178, 2.11],
+  [0.0008, 2.14],
+];
+
+/* Positive is a muscle standing proud of the base surface, negative is a
+   hollow. Everything is in the profile's own space, before the width scale. */
+const TORSO_ANATOMY = fields(
+  // pectorals: wide and flat, meeting at the sternum
+  muscle([0.155, 1.800, 0.300], [0.220, 0.145, 0.175], 0.098),
+  muscle([-0.155, 1.800, 0.300], [0.220, 0.145, 0.175], 0.098),
+  // the gutter between them, and the line down the belly
+  bump([0, 1.795, 0.335], 0.080, -0.048),
+  bump([0, 1.560, 0.356], 0.062, -0.022),
+  // the shelf: trapezius climbing to the neck, and the shoulder mass itself
+  muscle([0.200, 2.020, -0.045], [0.150, 0.125, 0.175], 0.055),
+  muscle([-0.200, 2.020, -0.045], [0.150, 0.125, 0.175], 0.055),
+  muscle([0.375, 1.900, 0.000], [0.140, 0.140, 0.240], 0.055),
+  muscle([-0.375, 1.900, 0.000], [0.140, 0.140, 0.240], 0.055),
+  // lats, under the arms and over the kidneys
+  muscle([0.330, 1.560, -0.090], [0.130, 0.240, 0.180], 0.048),
+  muscle([-0.330, 1.560, -0.090], [0.130, 0.240, 0.180], 0.038),
+  // three rows of abdominal blocks, offset from the midline
+  muscle([0.072, 1.430, 0.340], [0.078, 0.062, 0.100], 0.038),
+  muscle([-0.072, 1.430, 0.340], [0.078, 0.062, 0.100], 0.016),
+  muscle([0.078, 1.300, 0.348], [0.082, 0.058, 0.100], 0.038),
+  muscle([-0.078, 1.300, 0.348], [0.082, 0.058, 0.100], 0.016),
+  muscle([0.082, 1.180, 0.340], [0.086, 0.058, 0.100], 0.032),
+  muscle([-0.082, 1.180, 0.340], [0.086, 0.058, 0.100], 0.014),
+  // navel
+  bump([0, 1.115, 0.356], 0.048, -0.030),
+  // the gut hangs over the belt, so it is fuller low and set back high
+  muscle([0, 1.235, 0.300], [0.320, 0.190, 0.190], 0.052),
+  muscle([0, 1.080, 0.290], [0.290, 0.120, 0.170], 0.034),
+  // glutes: the back of the brute is not a barrel either
+  muscle([0.135, 1.010, -0.240], [0.170, 0.150, 0.150], 0.038),
+  muscle([-0.135, 1.010, -0.240], [0.170, 0.150, 0.150], 0.038),
+);
+
 /* ============================================================== brute ====
    "Removal Specialist", 2.5 m. A dock worker made of bad decisions: short thick
    legs, a gut, and then an absurd shelf of trapezius and shoulder that gets
@@ -91,7 +254,7 @@ function panel(rTop, rBot, h, halfArc, segs = 16) {
 
 function buildBrute(c) {
   const rig = new Rig();
-  const flesh = creatureMat('hide', { color: mulHex(c.skin, 0.80) });
+  const flesh = creatureMat('hide', { color: mulHex(c.skin, 0.80), subsurface: { strength: 0.62, color: 0xd8482c, thickness: 0.24 } });
   const fleshLo = creatureMat('hide', { color: mulHex(c.skin, 0.45), roughness: 0.92 });
   const steel = creatureMat('steel', { color: 0x4e545c, roughness: 0.78, metalness: 0.38 });
   const leather = creatureMat('leather', { color: 0x412a15 });
@@ -100,21 +263,13 @@ function buildBrute(c) {
   const dark = eyesM.socket;   // mouth and eye socket are the same shadow
 
   /* ---- trunk: pelvis, gut, chest, then the shelf ----------------------- */
-  rig.part('root', blob(0.30, { sx: 1.16, sy: 0.78, sz: 0.98, w: 11, h: 8 }), flesh, { pos: [0, 1.00, 0] });
-  rig.part('root', blob(0.365, { sx: 1.0, sy: 0.86, sz: 0.95, w: 11, h: 8 }), flesh, { pos: [0, 1.30, 0.03] });
-  rig.part('root', blob(0.375, { sx: 1.08, sy: 0.80, sz: 0.88, w: 11, h: 8 }), flesh, { pos: [0, 1.60, 0.005] });
-  // the shelf: wider than anything below it and set back, so the shoulders
-  // overhang the gut from every angle
-  rig.part('root', blob(0.40, { sx: 1.44, sy: 0.58, sz: 0.82, w: 16, h: 9 }), flesh, { pos: [0, 1.90, -0.035] });
-  for (const sgn of [1, -1]) {
-    // ropes of trapezius climbing from the shelf to the skull
-    rig.part('root', blob(0.175, { sx: 0.95, sy: 0.60, sz: 1.10, w: 10, h: 8 }), flesh,
-      { pos: [sgn * 0.275, 2.04, -0.075], rot: [0, 0, sgn * 0.50] });
-    // pectorals, because the harness has to be tight over something
-    rig.part('root', blob(0.19, { sx: 1.05, sy: 0.66, sz: 0.58, w: 12, h: 8 }), flesh,
-      { pos: [sgn * 0.185, 1.79, 0.245], rot: [0, sgn * 0.18, sgn * -0.1] });
-  }
-  rig.part('root', cyl(0.15, 0.19, 0.16, 10), flesh, { pos: [0, 2.10, 0.045] });
+  /* The trunk is ONE surface. Stacked blobs give a gut, a chest and a shoulder
+     shelf, but every place two spheres cross leaves an intersection line, and
+     the eye reads those lines as seams in a mannequin. So: a single lathe for
+     the silhouette, then the anatomy pushed into it with `sculpt` — pecs,
+     lats, abs, traps and the shelf are bumps in the skin, not parts bolted on. */
+  rig.part('root', sculpt(lathe(resample(TORSO_PROFILE, 0.022), 34), TORSO_ANATOMY), flesh,
+    { scale: [1.24, 1.0, 0.90] });
 
   /* ---- work harness: two straps crossing, a steel belly plate --------- */
   rig.part('root', tube([[0.47, 2.04, 0.10], [0.38, 1.86, 0.30], [0.17, 1.60, 0.375], [-0.02, 1.36, 0.365],
@@ -145,21 +300,24 @@ function buildBrute(c) {
   rig.part('root', torus(0.055, 0.017, 6, 10, Math.PI * 1.5), steel, { pos: [0.32, 0.76, 0.255], rot: [0, 0.5, 2.0] });
 
   /* ---- the right pauldron: a riveted steel cap with a spike ----------- */
-  rig.part('root', dome(0.262, { w: 18, h: 9, from: 0, to: 2.10 }), steel,
-    { pos: [0.525, 1.945, -0.02], rot: [0, 0, -0.20], scale: [1.06, 0.82, 0.86] });
+  // it sits ON the deltoid, so it is placed from the arm's own shoulder, not
+  // from a number that was true when the shoulders were narrower
   {
+    const px = 0.455, py = 1.885, pz = -0.01;
+    rig.part('root', dome(0.268, { w: 18, h: 9, from: 0, to: 2.10 }), steel,
+      { pos: [px, py, pz], rot: [0, 0, -0.20], scale: [1.06, 0.82, 0.86] });
     // rivets stand on the plate's own face, near its rim, in its tilted frame
     const cz = Math.cos(-0.20), sz2 = Math.sin(-0.20);
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       const th = 1.72;
-      const lx = Math.cos(a) * 0.262 * Math.sin(th) * 1.06;
-      const lz = Math.sin(a) * 0.262 * Math.sin(th) * 0.86;
+      const lx = Math.cos(a) * 0.268 * Math.sin(th) * 1.06;
+      const lz = Math.sin(a) * 0.268 * Math.sin(th) * 0.86;
       rig.part('root', sphere(0.020, 6, 5), steel,
-        { pos: [0.525 + lx * cz, 1.945 + lx * sz2 + 0.262 * Math.cos(th) * 0.82, lz - 0.02] });
+        { pos: [px + lx * cz, py + lx * sz2 + 0.268 * Math.cos(th) * 0.82, lz + pz] });
     }
+    rig.part('root', claw(0.055, 0.30, 0.18, 8), steel, { pos: [px - 0.05, py + 0.185, -0.09], rot: [0.15, 0, -0.60] });
   }
-  rig.part('root', claw(0.055, 0.30, 0.18, 8), steel, { pos: [0.475, 2.13, -0.10], rot: [0.15, 0, -0.60] });
   rig.part('root', tube([[0.44, 1.99, 0.13], [0.31, 1.86, 0.28], [0.13, 1.71, 0.34]], 0.030, 8, 5), leather);
 
   /* ---- head: small, block-jawed, deep-set ----------------------------- */
@@ -204,21 +362,25 @@ function buildBrute(c) {
   const arms = [];
   for (const sgn of [1, -1]) {
     const name = sgn > 0 ? 'armR' : 'armL';
-    rig.node(name, 'root', { pos: [sgn * 0.515, 1.95, 0.01] });
+    rig.node(name, 'root', { pos: [sgn * 0.44, 1.92, 0.01] });
     const g = rig.nodes.get(name);
     g.rotation.z = sgn * 0.15;
-    rig.part(name, blob(0.165, { sx: 1.05, sy: 0.92, sz: 1.05, w: 12, h: 8 }), flesh, { pos: [0, -0.02, 0] });
-    // upper arm: a bicep that swells, tapering the whole way to the elbow
-    rig.part(name, limb({ len: 0.44, rTop: 0.184, rMid: 0.176, rBot: 0.140, belly: 0.4, seg: 9 }), flesh,
-      { pos: [0, -0.105, 0.004] });
-    rig.part(name, sphere(0.146, 10, 8), fleshLo, { pos: [0, -0.575, 0.012] });          // elbow
-    // forearm: heavy at the elbow, then a hard taper into the wrist
-    rig.part(name, limb({ len: 0.48, rTop: 0.148, rMid: 0.140, rBot: 0.086, belly: 0.34, seg: 9 }), flesh,
-      { pos: [0, -0.595, 0.02], rot: [-0.12, 0, 0] });
-    // forearm wrap: three bands of strap, worn shiny at the edges
-    for (let i = 0; i < 3; i++) {
-      rig.part(name, cyl(0.132 - i * 0.008, 0.132 - i * 0.008, 0.062, 10), leather,
-        { pos: [0, -0.72 - i * 0.115, 0.028 + i * 0.018] });
+    /* One surface from the deltoid to the wrist. The arm is rigid — only the
+       shoulder rotates — so building it as a single lathe costs nothing and
+       removes every step where a bicep, an elbow ball and a forearm used to
+       meet. The profile IS the anatomy: deltoid, bicep belly, a narrow elbow,
+       a forearm that swells again, then a hard taper to the wrist. */
+    rig.part(name, sculpt(lathe(resample(ARM_PROFILE, 0.025), 22), ARM_ANATOMY), flesh, {});
+    // a strap wound round the forearm in a spiral, not three stacked rings
+    {
+      const pts = [];
+      for (let i = 0; i <= 28; i++) {
+        const t = i / 28;
+        const a = t * Math.PI * 7.5;
+        const rr = 0.128 - t * 0.030;
+        pts.push([Math.cos(a) * rr, -0.655 - t * 0.315, Math.sin(a) * rr + 0.022]);
+      }
+      rig.part(name, tube(pts, 0.026, 46, 6), leather);
     }
     // the fist hangs from its own node, turned so the fingers point down the
     // leg instead of forward along +Z the way hand() authors them
@@ -240,13 +402,13 @@ function buildBrute(c) {
   for (const sgn of [1, -1]) {
     const name = sgn > 0 ? 'legR' : 'legL';
     rig.node(name, 'root', { pos: [sgn * 0.20, 0.96, 0] });
-    // thigh: heavy at the hip, tapering down into the knee
-    rig.part(name, limb({ len: 0.30, rTop: 0.190, rMid: 0.182, rBot: 0.146, belly: 0.42, seg: 9 }), flesh,
-      { pos: [0, -0.055, 0.005] });
-    rig.part(name, sphere(0.152, 10, 8), flesh, { pos: [0, -0.375, 0.02] });             // knee
-    // shin: a calf that swells behind, then a hard taper to the ankle
-    rig.part(name, limb({ len: 0.28, rTop: 0.156, rMid: 0.148, rBot: 0.098, belly: 0.34, seg: 9 }), flesh,
-      { pos: [0, -0.385, 0.012], rot: [0.04, 0, 0] });
+    // same trick as the arm: hip, quad, knee, calf and ankle are one surface
+    rig.part(name, sculpt(lathe(resample(LEG_PROFILE, 0.025), 22), LEG_ANATOMY), flesh, {});
+    // ankle bones either side of the joint
+    for (const side of [1, -1]) {
+      rig.part(name, blob(0.030, { sx: 0.8, sy: 1.0, sz: 0.8, w: 6, h: 5 }), flesh,
+        { pos: [side * 0.072, -0.755, 0.015] });
+    }
     // boot: a leather shaft over a real foot — heel, instep and ball
     rig.part(name, lathe([[0.152, 0], [0.146, 0.07], [0.138, 0.15], [0.131, 0.24]], 12), leather,
       { pos: [0, -0.83, 0.02] });
@@ -269,7 +431,7 @@ function buildBrute(c) {
     ], 0.008, 6, 4), fleshLo);
   }
 
-  const built = rig.build();
+  const built = rig.build({ ao: true });
   const g = built.root;
   g.add(contactShadow(0.85, 0.55));
   g.userData.arms = arms;
